@@ -409,7 +409,7 @@ fun ChatScreen(
             }
 
             // Pil indikator model aktif: Auto Smart atau model manual + kuota
-            val modelLabel = if (hubProvider == "auto") "Auto · Smart" else {
+            val modelLabel = if (hubProvider == "auto") "Auto" else {
                 if (hubModel.isBlank() || hubModel == "smart-auto") hubProvider.uppercase()
                 else prettyModelName(hubModel)
             }

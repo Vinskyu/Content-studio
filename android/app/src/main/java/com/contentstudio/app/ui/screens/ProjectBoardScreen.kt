@@ -149,13 +149,8 @@ fun ProjectBoardScreen(
     val scope = rememberCoroutineScope()
 
     var selectedBoardTab by remember { mutableIntStateOf(0) } // 0: Script, 1: Voice, 2: Visual, 3: Export
-    val boardTabs = listOf(
-        "Script" to Icons.Outlined.Description,
-        "Voice" to Icons.Outlined.GraphicEq,
-        "Visual" to Icons.Outlined.PhotoLibrary,
-        "Assets" to Icons.Outlined.CollectionsBookmark,
-        "Export" to Icons.Outlined.Movie
-    )
+    // 3 tab utama: Ringkasan (naskah/voice/aset), Scene, Render.
+    val summaryTabs = listOf("Naskah" to 0, "Voice" to 1, "Aset" to 3)
     var showCopilotSheet by remember { mutableStateOf(false) }
     val projectMedia = remember { mutableStateListOf<com.contentstudio.app.runtime.StudioMediaFile>() }
     var selectedProjectMedia by remember { mutableStateOf<com.contentstudio.app.runtime.StudioMediaFile?>(null) }
@@ -2047,66 +2042,69 @@ fun ProjectBoardScreen(
             }
         }
 
-        // BOTTOM PIPELINE BAR (56.dp)
-        Box(
+        // TAB SEGMENTED: Ringkasan | Scene | Render
+        val inSummary = selectedBoardTab == 0 || selectedBoardTab == 1 || selectedBoardTab == 3
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .background(StudioSurface)
-                .border(1.dp, StudioBorder, RoundedCornerShape(0.dp))
+                .background(StudioBg)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                boardTabs.forEachIndexed { index, (label, icon) ->
-                    val isSelected = selectedBoardTab == index
-                    val iconColor by animateColorAsState(
-                        targetValue = if (isSelected) TextPrimary else TextMuted,
-                        animationSpec = tween(180),
-                        label = "tabIconColor"
-                    )
-                    val textColor by animateColorAsState(
-                        targetValue = if (isSelected) TextPrimary else TextMuted,
-                        animationSpec = tween(180),
-                        label = "tabTextColor"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable { selectedBoardTab = index },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth(0.5f)
-                                    .height(2.dp)
-                                    .background(StudioPrimary, RoundedCornerShape(1.dp))
-                            )
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+            if (inSummary) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    summaryTabs.forEach { (label, stage) ->
+                        val isSelected = selectedBoardTab == stage
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isSelected) StudioSurfaceElevated else StudioSurface)
+                                .clickable { selectedBoardTab = stage }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = iconColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = label,
                                 fontFamily = FontFamily.Default,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = textColor,
-                                maxLines = 1
+                                color = if (isSelected) TextPrimary else TextMuted
                             )
                         }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(StudioSurface),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf("Ringkasan" to 0, "Scene" to 2, "Render" to 4).forEach { (label, target) ->
+                    val isSelected = if (target == 0) inSummary else selectedBoardTab == target
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSelected) StudioSurfaceElevated else Color.Transparent)
+                            .clickable {
+                                if (target != 0 || !inSummary) selectedBoardTab = target
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = FontFamily.Default,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) TextPrimary else TextMuted
+                        )
                     }
                 }
             }

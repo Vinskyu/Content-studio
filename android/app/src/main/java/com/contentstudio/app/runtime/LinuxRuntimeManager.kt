@@ -1226,26 +1226,8 @@ object LinuxRuntimeManager {
         }
     }
 
-    fun createWorkspace(name: String, channelId: String? = null): JSONObject {
-        return try {
-            val body = JSONObject().apply {
-                put("name", name)
-                if (channelId != null) {
-                    put("channel_id", channelId)
-                }
-            }.toString()
-            val res = httpRequest("POST", "/workspaces", body)
-            if (res.optString("status") == "ok") {
-                _activeWorkspace.value = name
-            }
-            res
-        } catch (e: Exception) {
-            JSONObject().apply {
-                put("status", "error")
-                put("error", e.message ?: "Gagal membuat workspace")
-            }
-        }
-    }
+    fun createWorkspace(name: String, channelId: String? = null): JSONObject =
+        StudioRepository.createWorkspace(name, channelId)
 
     // ── Channels API ─────────────────────────────────────────────────────────
 
@@ -1722,28 +1704,8 @@ object LinuxRuntimeManager {
         return importToLibrary(context, uri, category)
     }
 
-    fun deleteWorkspace(name: String): JSONObject {
-        return try {
-            val res = httpRequest("DELETE", "/workspaces/$name")
-            if (res.optString("status") == "ok") {
-                if (_activeWorkspace.value == name) {
-                    val remainingRes = listWorkspaces()
-                    val arr = remainingRes.optJSONArray("workspaces")
-                    if (arr != null && arr.length() > 0) {
-                        _activeWorkspace.value = arr.optJSONObject(0)?.optString("name", "") ?: ""
-                    } else {
-                        _activeWorkspace.value = ""
-                    }
-                }
-            }
-            res
-        } catch (e: Exception) {
-            JSONObject().apply {
-                put("status", "error")
-                put("error", e.message ?: "Gagal menghapus workspace")
-            }
-        }
-    }
+    /** Delegasi anti-zombie: hapus fisik rekursif + bersihkan histori di server. */
+    fun deleteWorkspace(name: String): JSONObject = StudioRepository.deleteWorkspace(name)
 
     fun generateTts(
         workspace: String,
@@ -2656,33 +2618,17 @@ object LinuxRuntimeManager {
     }
 
     suspend fun deleteStudioMediaFiles(relativePaths: List<String>): Boolean =
-        withContext(Dispatchers.IO) {
-            if (relativePaths.isEmpty()) return@withContext false
-            try {
-                val conn = (URL("$BRIDGE_BASE_URL/api/media/delete").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10000
-                    readTimeout = 60000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                }
-                val pathsArr = JSONArray()
-                relativePaths.forEach { pathsArr.put(it) }
-                val body = JSONObject().apply {
-                    put("paths", pathsArr)
-                }.toString()
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-                if (conn.responseCode != 200) {
-                    false
-                } else {
-                    val txt = conn.inputStream.bufferedReader().use { it.readText() }
-                    val obj = JSONObject(txt)
-                    obj.optBoolean("ok", false) && obj.optJSONArray("failed")?.length() == 0
-                }
-            } catch (e: Exception) {
-                false
-            }
+        StudioRepository.deleteMedia(relativePaths)
+
+    /** Ganti model aktif via SSOT; kembali ke auto selalu menyimpan smart-auto. */
+    fun setActiveModel(provider: String, model: String): JSONObject = try {
+        kotlinx.coroutines.runBlocking { StudioRepository.setActiveModel(provider, model) }
+    } catch (e: Exception) {
+        JSONObject().apply {
+            put("status", "error")
+            put("error", e.message ?: "Gagal mengganti model")
         }
+    }
 
     fun resolveUriToLocalPath(context: Context, uri: Uri): String? {
         return try {

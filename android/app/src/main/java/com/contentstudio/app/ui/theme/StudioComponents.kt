@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -146,10 +147,11 @@ fun StudioTopBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .height(52.dp)
             .background(StudioBg)
             .border(0.5.dp, StudioBorder, RoundedCornerShape(0.dp))
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 12.dp)
     ) {
         Row(
             modifier = Modifier.matchParentSize(),

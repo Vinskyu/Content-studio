@@ -18,21 +18,21 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.contentstudio.app.runtime.ChatController
 import com.contentstudio.app.runtime.LinuxRuntimeManager
+import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.theme.StudioDesignSystem
-import com.contentstudio.app.ui.theme.studioLobbyBackTransition
-import com.contentstudio.app.ui.theme.studioLobbyTransition
 
-enum class StudioRoom(
+enum class StudioTab(
     val id: String,
     val title: String,
     val icon: ImageVector
@@ -64,40 +63,57 @@ enum class StudioRoom(
     SETTINGS("settings", "Pengaturan", Icons.Outlined.Settings)
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+/** Satu sumber kebenaran navigasi: tidak ada lagi flag lepas yang saling bertabrakan. */
+sealed interface StudioNavState {
+    data class Lobby(val tab: StudioTab = StudioTab.PROJECTS) : StudioNavState
+    data class ProjectDetail(val name: String) : StudioNavState
+    object SettingsAiKeys : StudioNavState
+    object SettingsRuntime : StudioNavState
+    object Extensions : StudioNavState
+    object Voiceover : StudioNavState
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainStudioScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
-    var activeRoom by remember { mutableStateOf(StudioRoom.PROJECTS) }
-    var activeProject by remember { mutableStateOf<String?>(null) }
-    var isQuickVoiceOpen by remember { mutableStateOf(false) }
+    var navState by remember { mutableStateOf<StudioNavState>(StudioNavState.Lobby()) }
 
     val isStreaming by ChatController.isStreaming.collectAsState()
     val activeWorkspace by LinuxRuntimeManager.activeWorkspace.collectAsState()
-
-    val isInProject = activeProject != null || isQuickVoiceOpen
     val isImeVisible = WindowInsets.isImeVisible
 
-    // Sembunyikan bottom nav saat berada di dalam proyek detail atau keyboard terbuka di ruang Chat
-    val showBottomNav = !isInProject && !(activeRoom == StudioRoom.CHAT && isImeVisible)
+    LaunchedEffect(Unit) {
+        ChatController.ensureInitialized()
+        StudioRepository.bootstrap()
+    }
+
+    val lobby = navState as? StudioNavState.Lobby
+    val showBottomBar = lobby != null && !isImeVisible
 
     var lastBackPressMs by remember { mutableStateOf(0L) }
 
     BackHandler {
-        when {
-            isQuickVoiceOpen -> isQuickVoiceOpen = false
-            activeProject != null -> activeProject = null
-            activeRoom != StudioRoom.CHAT -> activeRoom = StudioRoom.CHAT
-            else -> {
-                val now = System.currentTimeMillis()
-                if (now - lastBackPressMs < 2000L) {
-                    (context as? android.app.Activity)?.finish()
+        when (val state = navState) {
+            is StudioNavState.ProjectDetail -> navState = StudioNavState.Lobby(StudioTab.PROJECTS)
+            StudioNavState.SettingsAiKeys,
+            StudioNavState.SettingsRuntime,
+            StudioNavState.Extensions,
+            StudioNavState.Voiceover -> navState = StudioNavState.Lobby(StudioTab.SETTINGS)
+            is StudioNavState.Lobby -> {
+                if (state.tab != StudioTab.CHAT) {
+                    navState = StudioNavState.Lobby(StudioTab.CHAT)
                 } else {
-                    lastBackPressMs = now
-                    Toast.makeText(context, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackPressMs < 2000L) {
+                        (context as? android.app.Activity)?.finish()
+                    } else {
+                        lastBackPressMs = now
+                        Toast.makeText(context, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -114,136 +130,169 @@ fun MainStudioScreen(
                 .fillMaxWidth()
         ) {
             AnimatedContent(
-                targetState = (activeProject to isQuickVoiceOpen),
+                targetState = navState,
                 transitionSpec = {
-                    if (targetState.first != null || targetState.second) {
-                        studioLobbyTransition()
-                    } else {
-                        studioLobbyBackTransition()
-                    }
+                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
                 },
-                label = "layerTransition",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(StudioDesignSystem.BgCanvas)
-            ) { (proj, quickVo) ->
-                when {
-                    proj != null -> {
-                        // LAPISAN 2: RUANG PRODUKSI PROYEK
-                        ProjectBoardScreen(
-                            workspaceName = proj,
-                            onBack = { activeProject = null },
-                            onNavigateToVoice = {
-                                // Direct voice navigate
-                            },
-                            onNavigateToAgent = {
-                                activeProject = null
-                                activeRoom = StudioRoom.CHAT
-                            }
-                        )
-                    }
-                    quickVo -> {
-                        // STANDALONE QUICK VOICE
-                        VoiceoverScreen(
-                            onBack = { isQuickVoiceOpen = false }
-                        )
-                    }
-                    else -> {
-                        // LAPISAN 1: LOBI UTAMA 4 TAB
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(StudioDesignSystem.BgCanvas)
-                        ) {
-                            // Top Bar indikator jika ada agent streaming di latar
-                            if (activeRoom != StudioRoom.CHAT && isStreaming) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(40.dp)
-                                        .background(StudioDesignSystem.BgSurface)
-                                        .clickable { activeRoom = StudioRoom.CHAT }
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(StudioDesignSystem.AccentBlue)
-                                    )
-                                    Text(
-                                        text = "AI Agent sedang memproses tugas... Ketuk untuk melihat",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = StudioDesignSystem.TextPrimary
-                                    )
-                                }
-                            }
+                label = "studioNavTransition",
+                modifier = Modifier.fillMaxSize(),
+            ) { state ->
+                when (state) {
+                    is StudioNavState.ProjectDetail -> ProjectBoardScreen(
+                        workspaceName = state.name,
+                        onBack = { navState = StudioNavState.Lobby(StudioTab.PROJECTS) },
+                        onNavigateToVoice = { navState = StudioNavState.Voiceover },
+                        onNavigateToAgent = {
+                            LinuxRuntimeManager.setActiveWorkspace(state.name)
+                            navState = StudioNavState.Lobby(StudioTab.CHAT)
+                        },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    )
 
-                            // ROOM SWITCHING
-                            AnimatedContent(
-                                targetState = activeRoom,
-                                transitionSpec = {
-                                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
-                                },
-                                label = "lobbyRoomTransition",
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            ) { room ->
-                                when (room) {
-                                    StudioRoom.CHAT -> ChatScreen(
-                                        onOpenBoard = {
-                                            val ws = activeWorkspace
-                                            if (ws.isNotBlank()) {
-                                                activeProject = ws
-                                            } else {
-                                                activeRoom = StudioRoom.PROJECTS
-                                            }
-                                        },
-                                        onNavigateToExtensions = { activeRoom = StudioRoom.SETTINGS },
-                                        onOpenSettings = { activeRoom = StudioRoom.SETTINGS }
-                                    )
-                                    StudioRoom.PROJECTS -> WorkspaceScreen(
-                                        onOpenProject = { activeProject = it },
-                                        onOpenQuickVoice = { isQuickVoiceOpen = true }
-                                    )
-                                    StudioRoom.GALLERY -> LibraryScreen()
-                                    StudioRoom.SETTINGS -> SettingsScreen()
-                                }
+                    StudioNavState.Voiceover -> VoiceoverScreen(
+                        onBack = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    )
+
+                    StudioNavState.SettingsAiKeys -> SettingsAiKeysScreen(
+                        onBack = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    )
+
+                    StudioNavState.SettingsRuntime -> SettingsRuntimeScreen(
+                        onBack = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    )
+
+                    StudioNavState.Extensions -> ExtensionsScreen(
+                        onMenuClick = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    )
+
+                    is StudioNavState.Lobby -> LobbyContent(
+                        tab = state.tab,
+                        isStreaming = isStreaming,
+                        activeWorkspace = activeWorkspace,
+                        onSelectTab = { navState = StudioNavState.Lobby(it) },
+                        onOpenProject = { navState = StudioNavState.ProjectDetail(it) },
+                        onOpenBoard = {
+                            if (activeWorkspace.isNotBlank()) {
+                                navState = StudioNavState.ProjectDetail(activeWorkspace)
+                            } else {
+                                navState = StudioNavState.Lobby(StudioTab.PROJECTS)
                             }
-                        }
-                    }
+                        },
+                        onOpenSettings = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
+                        onOpenAiKeys = { navState = StudioNavState.SettingsAiKeys },
+                        onOpenRuntime = { navState = StudioNavState.SettingsRuntime },
+                        onOpenExtensions = { navState = StudioNavState.Extensions },
+                        onOpenVoiceover = { navState = StudioNavState.Voiceover },
+                    )
                 }
             }
         }
 
-        if (showBottomNav) {
+        if (showBottomBar) {
             StudioBottomBar(
-                activeRoom = activeRoom,
-                onSelectRoom = {
-                    activeRoom = it
-                    activeProject = null
-                    isQuickVoiceOpen = false
-                }
+                activeTab = lobby?.tab ?: StudioTab.CHAT,
+                onSelectTab = { navState = StudioNavState.Lobby(it) }
             )
         }
     }
 }
 
 @Composable
+private fun LobbyContent(
+    tab: StudioTab,
+    isStreaming: Boolean,
+    activeWorkspace: String,
+    onSelectTab: (StudioTab) -> Unit,
+    onOpenProject: (String) -> Unit,
+    onOpenBoard: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAiKeys: () -> Unit,
+    onOpenRuntime: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onOpenVoiceover: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(StudioDesignSystem.BgCanvas)
+    ) {
+        if (tab != StudioTab.CHAT && isStreaming) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .background(StudioDesignSystem.BgSurface)
+                    .clickable { onSelectTab(StudioTab.CHAT) }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(StudioDesignSystem.AccentBlue)
+                )
+                Text(
+                    text = "AI Agent sedang memproses tugas. Ketuk untuk melihat",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = StudioDesignSystem.TextPrimary
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (tab) {
+                StudioTab.CHAT -> ChatScreen(
+                    onOpenBoard = onOpenBoard,
+                    onNavigateToExtensions = { onSelectTab(StudioTab.SETTINGS) },
+                    onOpenSettings = onOpenSettings,
+                )
+                StudioTab.PROJECTS -> WorkspaceScreen(
+                    onOpenProject = onOpenProject,
+                    onOpenQuickVoice = onOpenVoiceover,
+                )
+                StudioTab.GALLERY -> LibraryScreen()
+                StudioTab.SETTINGS -> SettingsScreen(
+                    onOpenAiKeys = onOpenAiKeys,
+                    onOpenRuntime = onOpenRuntime,
+                    onOpenExtensions = onOpenExtensions,
+                    onOpenVoiceover = onOpenVoiceover,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StudioBottomBar(
-    activeRoom: StudioRoom,
-    onSelectRoom: (StudioRoom) -> Unit
+    activeTab: StudioTab,
+    onSelectTab: (StudioTab) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(StudioDesignSystem.BgCanvas)
     ) {
-        // Divider 0.5.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -260,15 +309,15 @@ private fun StudioBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            StudioRoom.values().forEach { room ->
-                val isActive = activeRoom == room
+            StudioTab.values().forEach { item ->
+                val isActive = activeTab == item
                 val contentColor = if (isActive) StudioDesignSystem.TextPrimary else StudioDesignSystem.TextMuted
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(StudioDesignSystem.ShapeChip)
-                        .clickable { onSelectRoom(room) }
+                        .clickable { onSelectTab(item) }
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -281,14 +330,14 @@ private fun StudioBottomBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = room.icon,
-                            contentDescription = room.title,
+                            imageVector = item.icon,
+                            contentDescription = item.title,
                             tint = contentColor,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     Text(
-                        text = room.title,
+                        text = item.title,
                         fontSize = 11.sp,
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                         color = contentColor

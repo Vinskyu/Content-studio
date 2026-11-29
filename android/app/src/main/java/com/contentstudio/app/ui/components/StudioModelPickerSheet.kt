@@ -64,6 +64,9 @@ private val PickerSafe = Color(0xFF34D399)
 private val PickerWarn = Color(0xFFFBBF24)
 private val PickerDanger = Color(0xFFF87171)
 
+/** Hanya provider resmi; model BYOK wajib lolos verifikasi /models. */
+private val VERIFIED_PROVIDERS = setOf("antigravity", "gemini", "groq", "openrouter", "custom")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudioModelPickerSheet(
@@ -311,7 +314,9 @@ fun StudioModelPickerSheet(
                 )
             }
 
-            snapshot?.providers?.filter { it.id == "antigravity" || it.configured || it.models.isNotEmpty() }?.forEach { provider ->
+            snapshot?.providers
+                ?.filter { it.id in VERIFIED_PROVIDERS && (it.id == "antigravity" || it.configured) }
+                ?.forEach { provider ->
                 ProviderCard(
                     provider = provider,
                     activeProvider = activeProvider,
@@ -345,7 +350,7 @@ fun StudioModelPickerSheet(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Atur API Key di Pengaturan",
+                    text = "Atur API Key",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = PickerText

@@ -1,10 +1,5 @@
 package com.contentstudio.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,22 +11,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,33 +55,90 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.contentstudio.app.runtime.ChatController
 import com.contentstudio.app.runtime.HubSettingsSnapshot
 import com.contentstudio.app.runtime.LinuxRuntimeManager
+import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+private const val AI_SECTION_HINT = "Kelola provider cloud, fallback otomatis, dan tingkat berpikir model."
+
 @Composable
 fun SettingsScreen(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAiKeys: () -> Unit = {},
+    onOpenRuntime: () -> Unit = {},
+    onOpenExtensions: () -> Unit = {},
+    onOpenVoiceover: () -> Unit = {},
+) {
+    val models by StudioRepository.modelsState.collectAsState()
+    val isServerRunning by LinuxRuntimeManager.isServerRunning.collectAsState()
+    val configuredCount = models.configuredProviders.size
+
+    LaunchedEffect(Unit) {
+        StudioRepository.refreshModels()
+        StudioRepository.refreshRuntime()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(StudioDesignSystem.BgCanvas)
+    ) {
+        SettingsHeader(title = "Pengaturan", subtitle = "v3.8")
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SettingsMenuRow(
+                title = "AI & API Keys",
+                subtitle = if (configuredCount > 0) {
+                    "$configuredCount provider terverifikasi · ${models.activeLabel}"
+                } else {
+                    "Gunakan key sendiri untuk model cloud"
+                },
+                onClick = onOpenAiKeys,
+            )
+            SettingsMenuRow(
+                title = "Runtime & Sistem",
+                subtitle = if (isServerRunning) "Engine aktif · port ${LinuxRuntimeManager.BRIDGE_PORT}" else "Engine terhenti",
+                onClick = onOpenRuntime,
+            )
+            SettingsMenuRow(
+                title = "Ekstensi",
+                subtitle = "Skills, MCP, dan media engine",
+                onClick = onOpenExtensions,
+            )
+            SettingsMenuRow(
+                title = "Voiceover",
+                subtitle = "Generator suara AI dan mastering audio",
+                onClick = onOpenVoiceover,
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsAiKeysScreen(
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isServerRunning by LinuxRuntimeManager.isServerRunning.collectAsState()
+    val models by StudioRepository.modelsState.collectAsState()
 
     var snapshot by remember { mutableStateOf<HubSettingsSnapshot?>(null) }
-    var loading by remember { mutableStateOf(true) }
     var effort by remember { mutableStateOf(ChatController.hubEffort.value) }
     var autoFallback by remember { mutableStateOf(true) }
-
-    var isKeysSectionOpen by remember { mutableStateOf(false) }
-
-    // Input state for BYOK
     val keyInputs = remember { mutableStateMapOf<String, String>() }
     val testStatus = remember { mutableStateMapOf<String, String>() }
     val testingProvider = remember { mutableStateMapOf<String, Boolean>() }
@@ -100,7 +149,6 @@ fun SettingsScreen(
 
     fun loadSettings() {
         scope.launch {
-            loading = true
             val snap = withContext(Dispatchers.IO) { LinuxRuntimeManager.getHubSettings() }
             if (snap != null) {
                 snapshot = snap
@@ -108,15 +156,11 @@ fun SettingsScreen(
                 autoFallback = snap.autoFallback
                 customBaseUrlInput = snap.customBaseUrl
                 customModelInput = snap.customModel
-                keyInputs.clear()
             }
-            loading = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        loadSettings()
-    }
+    LaunchedEffect(Unit) { loadSettings() }
 
     fun saveRouting(newEffort: String, newFallback: Boolean) {
         effort = newEffort
@@ -134,41 +178,31 @@ fun SettingsScreen(
     }
 
     fun testAndSaveProvider(providerId: String) {
-        val inputKey = keyInputs[providerId]?.trim() ?: ""
-        val existingMasked = snapshot?.keysMasked?.get(providerId) ?: ""
+        val inputKey = keyInputs[providerId]?.trim().orEmpty()
+        val existingMasked = snapshot?.keysMasked?.get(providerId).orEmpty()
         if (inputKey.isBlank() && existingMasked.isBlank()) {
             testStatus[providerId] = "Masukkan API key terlebih dahulu"
             return
         }
-
         testingProvider[providerId] = true
         testStatus[providerId] = "Memverifikasi koneksi..."
-
         scope.launch {
-            val keyToTest = if (inputKey.isNotBlank()) inputKey else ""
-            val testRes = withContext(Dispatchers.IO) {
-                LinuxRuntimeManager.testProviderConnection(providerId, keyToTest)
-            }
-            val ok = testRes.optBoolean("ok", false)
+            val res = StudioRepository.testAndSaveProvider(providerId, inputKey)
+            val ok = res.optBoolean("ok", false)
             if (ok) {
-                val modelCount = testRes.optJSONArray("models")?.length() ?: testRes.optInt("count", 0)
-                // Save key to providers.json
+                val count = res.optJSONArray("models")?.length() ?: res.optInt("count", 0)
                 if (inputKey.isNotBlank()) {
                     val payload = JSONObject().apply {
-                        val keysObj = JSONObject().apply {
-                            put(providerId, inputKey)
-                        }
-                        put("keys", keysObj)
+                        put("keys", JSONObject().apply { put(providerId, inputKey) })
                     }
-                    withContext(Dispatchers.IO) {
-                        LinuxRuntimeManager.saveHubSettings(payload)
-                    }
+                    withContext(Dispatchers.IO) { LinuxRuntimeManager.saveHubSettings(payload) }
                 }
-                testStatus[providerId] = "Terverifikasi ($modelCount model)"
+                testStatus[providerId] = "Terverifikasi · $count model"
+                keyInputs[providerId] = ""
                 loadSettings()
+                StudioRepository.refreshModels()
             } else {
-                val err = testRes.optString("error", "Verifikasi gagal")
-                testStatus[providerId] = err
+                testStatus[providerId] = res.optString("error", "Verifikasi gagal")
             }
             testingProvider[providerId] = false
         }
@@ -181,178 +215,76 @@ fun SettingsScreen(
         }
         testingProvider["custom"] = true
         testStatus["custom"] = "Memverifikasi endpoint..."
-
         scope.launch {
-            val testRes = withContext(Dispatchers.IO) {
-                LinuxRuntimeManager.testProviderConnection("custom", customKeyInput, customBaseUrlInput, customModelInput)
-            }
-            val ok = testRes.optBoolean("ok", false)
-            if (ok) {
+            val res = StudioRepository.testAndSaveProvider(
+                provider = "custom",
+                apiKey = customKeyInput,
+                baseUrl = customBaseUrlInput,
+                modelId = customModelInput,
+            )
+            if (res.optBoolean("ok", false)) {
                 val payload = JSONObject().apply {
-                    val custom = JSONObject().apply {
-                        put("base_url", customBaseUrlInput.trim())
-                        put("model", customModelInput.trim())
-                        if (customKeyInput.isNotBlank()) put("api_key", customKeyInput.trim())
-                    }
-                    put("custom", custom)
+                    put(
+                        "custom",
+                        JSONObject().apply {
+                            put("base_url", customBaseUrlInput.trim())
+                            put("model", customModelInput.trim())
+                            if (customKeyInput.isNotBlank()) put("api_key", customKeyInput.trim())
+                        },
+                    )
                 }
-                withContext(Dispatchers.IO) {
-                    LinuxRuntimeManager.saveHubSettings(payload)
-                }
+                withContext(Dispatchers.IO) { LinuxRuntimeManager.saveHubSettings(payload) }
                 testStatus["custom"] = "Endpoint terhubung"
+                customKeyInput = ""
                 loadSettings()
+                StudioRepository.refreshModels()
             } else {
-                testStatus["custom"] = testRes.optString("error", "Koneksi endpoint gagal")
+                testStatus["custom"] = res.optString("error", "Koneksi endpoint gagal")
             }
             testingProvider["custom"] = false
         }
     }
-
-    // Hitung jumlah provider aktif
-    val activeKeysCount = (snapshot?.configured?.count { it.value } ?: 0)
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(StudioDesignSystem.BgCanvas)
     ) {
-        // TOP BAR 52.dp
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .background(StudioDesignSystem.BgCanvas)
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Pengaturan",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = StudioDesignSystem.TextPrimary
-            )
-            Text(
-                text = "v3.8",
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                color = StudioDesignSystem.TextMuted
-            )
-        }
-
-        // Divider
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(StudioDesignSystem.DividerSubtle)
-        )
+        SettingsHeader(title = "AI & API Keys", subtitle = models.activeLabel, onBack = onBack)
 
         Column(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // ── GROUP 1: RUNTIME & SISTEM ──
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(StudioDesignSystem.ShapeCard)
-                    .background(StudioDesignSystem.BgSurface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Sistem & Engine Studio",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = StudioDesignSystem.TextPrimary
-                )
+            Text(
+                text = AI_SECTION_HINT,
+                fontSize = 12.sp,
+                color = StudioDesignSystem.TextSecondary,
+            )
 
+            SettingsCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isServerRunning) StudioDesignSystem.AccentSuccess else StudioDesignSystem.AccentDanger)
-                        )
-                        Column {
-                            Text(
-                                text = if (isServerRunning) "Engine Studio Aktif" else "Engine Terhenti",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = StudioDesignSystem.TextPrimary
-                            )
-                            Text(
-                                text = "Port internal 45159 · Native Linux Daemon",
-                                fontSize = 11.sp,
-                                color = StudioDesignSystem.TextMuted
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(StudioDesignSystem.ShapeButton)
-                            .background(StudioDesignSystem.BgElevated)
-                            .clickable {
-                                LinuxRuntimeManager.restartServer(context)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = "Mulai Ulang",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = StudioDesignSystem.TextPrimary
-                        )
-                    }
-                }
-            }
-
-            // ── GROUP 2: ROUTING & EFFORT ──
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(StudioDesignSystem.ShapeCard)
-                    .background(StudioDesignSystem.BgSurface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Preferensi Model & AI",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = StudioDesignSystem.TextPrimary
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Fallback Otomatis",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            color = StudioDesignSystem.TextPrimary
+                            color = StudioDesignSystem.TextPrimary,
                         )
                         Text(
-                            text = "Pindah ke cadangan jika kuota provider habis",
+                            text = "Pindah provider saat kuota habis",
                             fontSize = 11.sp,
-                            color = StudioDesignSystem.TextMuted
+                            color = StudioDesignSystem.TextMuted,
                         )
                     }
                     Switch(
@@ -362,50 +294,39 @@ fun SettingsScreen(
                             checkedThumbColor = StudioDesignSystem.BgCanvas,
                             checkedTrackColor = StudioDesignSystem.AccentSuccess,
                             uncheckedThumbColor = StudioDesignSystem.TextMuted,
-                            uncheckedTrackColor = StudioDesignSystem.BgElevated
-                        )
+                            uncheckedTrackColor = StudioDesignSystem.BgElevated,
+                        ),
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(StudioDesignSystem.DividerSubtle)
-                )
+                SettingsDivider()
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Tingkat Berpikir (Effort)",
+                        text = "Tingkat Berpikir",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = StudioDesignSystem.TextPrimary
+                        color = StudioDesignSystem.TextPrimary,
                     )
-
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("low" to "Rendah", "medium" to "Sedang", "high" to "Tinggi").forEach { (valKey, label) ->
-                            val isSelected = effort == valKey
+                        listOf("low" to "Rendah", "medium" to "Sedang", "high" to "Tinggi").forEach { (key, label) ->
+                            val selected = effort == key
                             Box(
                                 modifier = Modifier
                                     .clip(StudioDesignSystem.ShapeChip)
-                                    .background(if (isSelected) StudioDesignSystem.BgElevated else Color.Transparent)
-                                    .border(
-                                        width = 0.5.dp,
-                                        color = if (isSelected) StudioDesignSystem.TextSecondary else StudioDesignSystem.DividerSubtle,
-                                        shape = StudioDesignSystem.ShapeChip
-                                    )
-                                    .clickable { saveRouting(valKey, autoFallback) }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .background(if (selected) StudioDesignSystem.BgElevated else Color.Transparent)
+                                    .clickable { saveRouting(key, autoFallback) }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
                             ) {
                                 Text(
                                     text = label,
                                     fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) StudioDesignSystem.TextPrimary else StudioDesignSystem.TextMuted
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) StudioDesignSystem.TextPrimary else StudioDesignSystem.TextMuted,
                                 )
                             }
                         }
@@ -413,171 +334,363 @@ fun SettingsScreen(
                 }
             }
 
-            // ── GROUP 3: API KEYS (OPSIONAL) - BYOK ──
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(StudioDesignSystem.ShapeCard)
-                    .background(StudioDesignSystem.BgSurface)
-            ) {
-                // Header (collapsible)
+            ProviderCardItem(
+                title = "Google Gemini",
+                hint = "AIzaSy...",
+                maskedKey = snapshot?.keysMasked?.get("gemini").orEmpty(),
+                currentInput = keyInputs["gemini"].orEmpty(),
+                onInputChange = { keyInputs["gemini"] = it },
+                statusText = testStatus["gemini"],
+                isTesting = testingProvider["gemini"] == true,
+                onTestAndSave = { testAndSaveProvider("gemini") },
+            )
+
+            ProviderCardItem(
+                title = "Groq Cloud",
+                hint = "gsk_...",
+                maskedKey = snapshot?.keysMasked?.get("groq").orEmpty(),
+                currentInput = keyInputs["groq"].orEmpty(),
+                onInputChange = { keyInputs["groq"] = it },
+                statusText = testStatus["groq"],
+                isTesting = testingProvider["groq"] == true,
+                onTestAndSave = { testAndSaveProvider("groq") },
+            )
+
+            ProviderCardItem(
+                title = "OpenRouter",
+                hint = "sk-or-v1-...",
+                maskedKey = snapshot?.keysMasked?.get("openrouter").orEmpty(),
+                currentInput = keyInputs["openrouter"].orEmpty(),
+                onInputChange = { keyInputs["openrouter"] = it },
+                statusText = testStatus["openrouter"],
+                isTesting = testingProvider["openrouter"] == true,
+                onTestAndSave = { testAndSaveProvider("openrouter") },
+            )
+
+            SettingsCard {
+                Text(
+                    text = "Custom OpenAI-Compatible",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StudioDesignSystem.TextPrimary,
+                )
+                InputFieldClean(
+                    label = "Base URL",
+                    value = customBaseUrlInput,
+                    placeholder = "https://api.openai.com/v1",
+                    onValueChange = { customBaseUrlInput = it },
+                )
+                InputFieldClean(
+                    label = "Model ID",
+                    value = customModelInput,
+                    placeholder = "model-terverifikasi",
+                    onValueChange = { customModelInput = it },
+                )
+                InputFieldClean(
+                    label = "API Key",
+                    value = customKeyInput,
+                    placeholder = snapshot?.customKeyMasked?.ifBlank { "sk-..." } ?: "sk-...",
+                    isPassword = true,
+                    onValueChange = { customKeyInput = it },
+                )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { isKeysSectionOpen = !isKeysSectionOpen }
-                        .padding(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    val status = testStatus["custom"]
+                    if (!status.isNullOrBlank()) {
                         Text(
-                            text = "API Keys (Opsional)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = StudioDesignSystem.TextPrimary
-                        )
-                        Text(
-                            text = if (activeKeysCount > 0) "$activeKeysCount provider terverifikasi" else "Gunakan key sendiri untuk model cloud",
+                            text = status,
                             fontSize = 11.sp,
-                            color = StudioDesignSystem.TextMuted
+                            color = if (status.contains("gagal") || status.contains("Masukkan")) {
+                                StudioDesignSystem.AccentDanger
+                            } else {
+                                StudioDesignSystem.AccentSuccess
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-
-                    Icon(
-                        imageVector = if (isKeysSectionOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = if (isKeysSectionOpen) "Tutup" else "Buka",
-                        tint = StudioDesignSystem.TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    TestSaveButton(isTesting = testingProvider["custom"] == true, onClick = { testAndSaveCustom() })
                 }
+            }
 
-                AnimatedVisibility(
-                    visible = isKeysSectionOpen,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun SettingsRuntimeScreen(
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isServerRunning by LinuxRuntimeManager.isServerRunning.collectAsState()
+    val runtime by StudioRepository.runtimeStatus.collectAsState()
+
+    LaunchedEffect(Unit) { StudioRepository.refreshRuntime() }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(StudioDesignSystem.BgCanvas)
+    ) {
+        SettingsHeader(title = "Runtime & Sistem", subtitle = "Bridge lokal", onBack = onBack)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SettingsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(StudioDesignSystem.DividerSubtle)
-                        )
-
-                        // 1. Google Gemini
-                        ProviderCardItem(
-                            title = "Google Gemini AI Studio",
-                            hint = "AIzaSy...",
-                            maskedKey = snapshot?.keysMasked?.get("gemini") ?: "",
-                            currentInput = keyInputs["gemini"] ?: "",
-                            onInputChange = { keyInputs["gemini"] = it },
-                            statusText = testStatus["gemini"],
-                            isTesting = testingProvider["gemini"] == true,
-                            onTestAndSave = { testAndSaveProvider("gemini") }
-                        )
-
-                        // 2. Groq
-                        ProviderCardItem(
-                            title = "Groq Cloud",
-                            hint = "gsk_...",
-                            maskedKey = snapshot?.keysMasked?.get("groq") ?: "",
-                            currentInput = keyInputs["groq"] ?: "",
-                            onInputChange = { keyInputs["groq"] = it },
-                            statusText = testStatus["groq"],
-                            isTesting = testingProvider["groq"] == true,
-                            onTestAndSave = { testAndSaveProvider("groq") }
-                        )
-
-                        // 3. OpenRouter
-                        ProviderCardItem(
-                            title = "OpenRouter",
-                            hint = "sk-or-v1-...",
-                            maskedKey = snapshot?.keysMasked?.get("openrouter") ?: "",
-                            currentInput = keyInputs["openrouter"] ?: "",
-                            onInputChange = { keyInputs["openrouter"] = it },
-                            statusText = testStatus["openrouter"],
-                            isTesting = testingProvider["openrouter"] == true,
-                            onTestAndSave = { testAndSaveProvider("openrouter") }
-                        )
-
-                        // 4. Custom Endpoint
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(StudioDesignSystem.ShapeCard)
-                                .background(StudioDesignSystem.BgElevated)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Custom OpenAI-Compatible Endpoint",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StudioDesignSystem.TextPrimary
-                            )
-
-                            InputFieldClean(
-                                label = "Base URL",
-                                value = customBaseUrlInput,
-                                placeholder = "https://api.openai.com/v1",
-                                onValueChange = { customBaseUrlInput = it }
-                            )
-
-                            InputFieldClean(
-                                label = "Model ID",
-                                value = customModelInput,
-                                placeholder = "gpt-4o-mini",
-                                onValueChange = { customModelInput = it }
-                            )
-
-                            InputFieldClean(
-                                label = "API Key (Opsional)",
-                                value = customKeyInput,
-                                placeholder = if (snapshot?.customKeyMasked?.isNotBlank() == true) snapshot?.customKeyMasked ?: "" else "sk-...",
-                                isPassword = true,
-                                onValueChange = { customKeyInput = it }
-                            )
-
-                            val cStatus = testStatus["custom"]
-                            if (!cStatus.isNullOrBlank()) {
-                                Text(
-                                    text = cStatus,
-                                    fontSize = 11.sp,
-                                    color = if (cStatus.contains("gagal") || cStatus.contains("Masukkan")) StudioDesignSystem.AccentDanger else StudioDesignSystem.AccentSuccess
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isServerRunning) StudioDesignSystem.AccentSuccess
+                                    else StudioDesignSystem.AccentDanger
                                 )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.End)
-                                    .clip(StudioDesignSystem.ShapeButton)
-                                    .background(StudioDesignSystem.BgCanvas)
-                                    .border(0.5.dp, StudioDesignSystem.DividerSubtle, StudioDesignSystem.ShapeButton)
-                                    .clickable { testAndSaveCustom() }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                if (testingProvider["custom"] == true) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = StudioDesignSystem.TextPrimary)
-                                } else {
-                                    Text(
-                                        text = "Tes & Simpan",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = StudioDesignSystem.TextPrimary
-                                    )
-                                }
-                            }
+                        )
+                        Column {
+                            Text(
+                                text = if (isServerRunning) "Engine Studio Aktif" else "Engine Terhenti",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = StudioDesignSystem.TextPrimary,
+                            )
+                            Text(
+                                text = "Port ${runtime.port} · Linux daemon",
+                                fontSize = 11.sp,
+                                color = StudioDesignSystem.TextMuted,
+                            )
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(StudioDesignSystem.ShapeButton)
+                            .background(StudioDesignSystem.BgElevated)
+                            .clickable { LinuxRuntimeManager.restartServer(context) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "Mulai Ulang",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = StudioDesignSystem.TextPrimary,
+                        )
                     }
                 }
             }
+
+            SettingsCard {
+                Text(
+                    text = "Workspace Aktif",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StudioDesignSystem.TextPrimary,
+                )
+                Text(
+                    text = runtime.activeWorkspace.ifBlank { "Belum ada proyek aktif" },
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = StudioDesignSystem.TextSecondary,
+                )
+            }
+
+            SettingsCard {
+                Text(
+                    text = "Pemeliharaan",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StudioDesignSystem.TextPrimary,
+                )
+                Text(
+                    text = "Mulai ulang bridge bila perintah AI tidak merespons. Data proyek tidak terhapus.",
+                    fontSize = 11.sp,
+                    color = StudioDesignSystem.TextMuted,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(StudioDesignSystem.ShapeButton)
+                            .background(StudioDesignSystem.BgElevated)
+                            .clickable { StudioRepository.refreshAll() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "Segarkan Data",
+                            fontSize = 12.sp,
+                            color = StudioDesignSystem.TextPrimary,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+// ── Building blocks ──────────────────────────────────────────────────────────
+
+@Composable
+private fun SettingsHeader(
+    title: String,
+    subtitle: String,
+    onBack: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .background(StudioDesignSystem.BgCanvas)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = if (onBack == null) 16.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = StudioDesignSystem.TextPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StudioDesignSystem.TextPrimary,
+                )
+            }
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = StudioDesignSystem.TextMuted,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(StudioDesignSystem.DividerSubtle)
+        )
+    }
+}
+
+@Composable
+private fun SettingsMenuRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(StudioDesignSystem.ShapeCard)
+            .background(StudioDesignSystem.BgSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = StudioDesignSystem.TextPrimary,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = StudioDesignSystem.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = StudioDesignSystem.TextMuted,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(StudioDesignSystem.ShapeCard)
+            .background(StudioDesignSystem.BgSurface)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(StudioDesignSystem.DividerSubtle)
+    )
+}
+
+@Composable
+private fun TestSaveButton(isTesting: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(StudioDesignSystem.ShapeButton)
+            .background(StudioDesignSystem.BgElevated)
+            .clickable(enabled = !isTesting, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        if (isTesting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = StudioDesignSystem.TextPrimary,
+            )
+        } else {
+            Text(
+                text = "Tes & Simpan",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = StudioDesignSystem.TextPrimary,
+            )
         }
     }
 }
@@ -591,7 +704,7 @@ private fun ProviderCardItem(
     onInputChange: (String) -> Unit,
     statusText: String?,
     isTesting: Boolean,
-    onTestAndSave: () -> Unit
+    onTestAndSave: () -> Unit,
 ) {
     var showPassword by remember { mutableStateOf(false) }
 
@@ -599,27 +712,27 @@ private fun ProviderCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(StudioDesignSystem.ShapeCard)
-            .background(StudioDesignSystem.BgElevated)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .background(StudioDesignSystem.BgSurface)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = title,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = StudioDesignSystem.TextPrimary
+                color = StudioDesignSystem.TextPrimary,
             )
             if (maskedKey.isNotBlank()) {
                 Text(
                     text = "Tersimpan",
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = StudioDesignSystem.AccentSuccess
+                    color = StudioDesignSystem.AccentSuccess,
                 )
             }
         }
@@ -629,13 +742,9 @@ private fun ProviderCardItem(
                 .fillMaxWidth()
                 .clip(StudioDesignSystem.ShapeInput)
                 .background(StudioDesignSystem.BgCanvas)
-                .border(0.5.dp, StudioDesignSystem.DividerSubtle, StudioDesignSystem.ShapeInput)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(
                     value = currentInput,
                     onValueChange = onInputChange,
@@ -643,7 +752,7 @@ private fun ProviderCardItem(
                     textStyle = TextStyle(
                         color = StudioDesignSystem.TextPrimary,
                         fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FontFamily.Monospace,
                     ),
                     cursorBrush = SolidColor(StudioDesignSystem.TextPrimary),
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -656,22 +765,18 @@ private fun ProviderCardItem(
                                 fontFamily = FontFamily.Monospace,
                                 color = StudioDesignSystem.TextMuted,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         inner()
-                    }
+                    },
                 )
-
-                IconButton(
-                    onClick = { showPassword = !showPassword },
-                    modifier = Modifier.size(24.dp)
-                ) {
+                IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(24.dp)) {
                     Icon(
                         imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = "Toggle password",
+                        contentDescription = "Tampilkan key",
                         tint = StudioDesignSystem.TextMuted,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
@@ -680,40 +785,25 @@ private fun ProviderCardItem(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = statusText ?: "",
-                fontSize = 11.sp,
-                color = if (statusText?.contains("gagal") == true || statusText?.contains("kosong") == true || statusText?.contains("Masukkan") == true) {
-                    StudioDesignSystem.AccentDanger
-                } else {
-                    StudioDesignSystem.AccentSuccess
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Box(
-                modifier = Modifier
-                    .clip(StudioDesignSystem.ShapeButton)
-                    .background(StudioDesignSystem.BgCanvas)
-                    .border(0.5.dp, StudioDesignSystem.DividerSubtle, StudioDesignSystem.ShapeButton)
-                    .clickable { onTestAndSave() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                if (isTesting) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = StudioDesignSystem.TextPrimary)
-                } else {
-                    Text(
-                        text = "Tes & Simpan",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = StudioDesignSystem.TextPrimary
-                    )
-                }
+            if (!statusText.isNullOrBlank()) {
+                Text(
+                    text = statusText,
+                    fontSize = 11.sp,
+                    color = if (statusText.contains("gagal") || statusText.contains("Masukkan")) {
+                        StudioDesignSystem.AccentDanger
+                    } else {
+                        StudioDesignSystem.AccentSuccess
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(modifier = Modifier.width(4.dp))
             }
+            TestSaveButton(isTesting = isTesting, onClick = onTestAndSave)
         }
     }
 }
@@ -724,7 +814,7 @@ private fun InputFieldClean(
     value: String,
     placeholder: String,
     isPassword: Boolean = false,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(text = label, fontSize = 11.sp, color = StudioDesignSystem.TextMuted)
@@ -733,7 +823,6 @@ private fun InputFieldClean(
                 .fillMaxWidth()
                 .clip(StudioDesignSystem.ShapeInput)
                 .background(StudioDesignSystem.BgCanvas)
-                .border(0.5.dp, StudioDesignSystem.DividerSubtle, StudioDesignSystem.ShapeInput)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             BasicTextField(
@@ -743,7 +832,7 @@ private fun InputFieldClean(
                 textStyle = TextStyle(
                     color = StudioDesignSystem.TextPrimary,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
                 ),
                 cursorBrush = SolidColor(StudioDesignSystem.TextPrimary),
                 visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
@@ -756,40 +845,12 @@ private fun InputFieldClean(
                             fontFamily = FontFamily.Monospace,
                             color = StudioDesignSystem.TextMuted,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     inner()
-                }
+                },
             )
-        }
-    }
-}
-
-@Composable
-fun ProviderSettingsDialog(onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(StudioDesignSystem.BgCanvas)
-        ) {
-            SettingsScreen()
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Tutup",
-                    tint = StudioDesignSystem.TextPrimary
-                )
-            }
         }
     }
 }
