@@ -53,14 +53,13 @@ import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 
 enum class StudioTab(
-    val id: String,
     val title: String,
     val icon: ImageVector
 ) {
-    CHAT("chat", "Chat", Icons.Outlined.AutoAwesome),
-    PROJECTS("projects", "Proyek", Icons.Outlined.VideoLibrary),
-    GALLERY("gallery", "Galeri", Icons.Outlined.CollectionsBookmark),
-    SETTINGS("settings", "Pengaturan", Icons.Outlined.Settings)
+    CHAT("Chat", Icons.Outlined.AutoAwesome),
+    PROJECTS("Proyek", Icons.Outlined.VideoLibrary),
+    GALLERY("Galeri", Icons.Outlined.CollectionsBookmark),
+    SETTINGS("Pengaturan", Icons.Outlined.Settings)
 }
 
 /** Satu sumber kebenaran navigasi: tidak ada lagi flag lepas yang saling bertabrakan. */
@@ -182,7 +181,6 @@ fun MainStudioScreen(
                     is StudioNavState.Lobby -> LobbyContent(
                         tab = state.tab,
                         isStreaming = isStreaming,
-                        activeWorkspace = activeWorkspace,
                         onSelectTab = { navState = StudioNavState.Lobby(it) },
                         onOpenProject = { navState = StudioNavState.ProjectDetail(it) },
                         onOpenBoard = {
@@ -215,7 +213,6 @@ fun MainStudioScreen(
 private fun LobbyContent(
     tab: StudioTab,
     isStreaming: Boolean,
-    activeWorkspace: String,
     onSelectTab: (StudioTab) -> Unit,
     onOpenProject: (String) -> Unit,
     onOpenBoard: () -> Unit,

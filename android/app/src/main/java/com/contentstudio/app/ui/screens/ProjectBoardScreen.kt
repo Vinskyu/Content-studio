@@ -97,8 +97,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -107,12 +105,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Send
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -135,6 +128,17 @@ data class SceneItem(
     var beatRole: String = "Beat",
 )
 
+// Stage internal board. UI merangkumnya jadi 3 tab: Ringkasan (Naskah/Voice/Aset), Scene, Render.
+private const val BOARD_SCRIPT = 0
+private const val BOARD_VOICE = 1
+private const val BOARD_SCENE = 2
+private const val BOARD_ASSETS = 3
+private const val BOARD_RENDER = 4
+
+private val BOARD_SUMMARY_STAGES = listOf("Naskah" to BOARD_SCRIPT, "Voice" to BOARD_VOICE, "Aset" to BOARD_ASSETS)
+private val BOARD_MAIN_TABS = listOf("Ringkasan" to BOARD_SCRIPT, "Scene" to BOARD_SCENE, "Render" to BOARD_RENDER)
+private val BOARD_SUMMARY_INDEXES = setOf(BOARD_SCRIPT, BOARD_VOICE, BOARD_ASSETS)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ProjectBoardScreen(
@@ -148,9 +152,7 @@ fun ProjectBoardScreen(
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
-    var selectedBoardTab by remember { mutableIntStateOf(0) } // 0: Script, 1: Voice, 2: Visual, 3: Export
-    // 3 tab utama: Ringkasan (naskah/voice/aset), Scene, Render.
-    val summaryTabs = listOf("Naskah" to 0, "Voice" to 1, "Aset" to 3)
+    var selectedBoardTab by remember { mutableIntStateOf(BOARD_SCRIPT) }
     var showCopilotSheet by remember { mutableStateOf(false) }
     val projectMedia = remember { mutableStateListOf<com.contentstudio.app.runtime.StudioMediaFile>() }
     var selectedProjectMedia by remember { mutableStateOf<com.contentstudio.app.runtime.StudioMediaFile?>(null) }
@@ -158,7 +160,6 @@ fun ProjectBoardScreen(
     var mediaSelectionMode by remember { mutableStateOf(false) }
     val selectedMediaPaths = remember { mutableStateListOf<String>() }
     var pendingMediaDelete by remember { mutableStateOf<List<String>>(emptyList()) }
-    var copilotText by remember { mutableStateOf("") }
 
     // Project state
     var aspectRatio by remember { mutableStateOf("9:16") }
@@ -463,7 +464,7 @@ fun ProjectBoardScreen(
         scenesList.clear()
         scenesList.addAll(generatedScenes)
         saveProjectData {
-            selectedBoardTab = 2 // Switch to Visual tab
+            selectedBoardTab = BOARD_SCENE
             statusMessage = "Generated ${generatedScenes.size} scenes from script"
         }
     }
@@ -563,7 +564,7 @@ fun ProjectBoardScreen(
         }
     }
     LaunchedEffect(selectedBoardTab) {
-        if (selectedBoardTab == 3) {
+        if (selectedBoardTab == BOARD_ASSETS) {
             projectMedia.clear()
             projectMedia.addAll(LinuxRuntimeManager.fetchStudioMediaIndex(project = workspaceName))
         }
@@ -649,7 +650,7 @@ fun ProjectBoardScreen(
             }
         }
 
-        // 4 PIPELINE PRODUCTION STAGES
+        // Stage board: 0 Naskah, 1 Voice, 2 Scene, 3 Aset, 4 Render
         AnimatedContent(
             targetState = selectedBoardTab,
             transitionSpec = {
@@ -662,7 +663,7 @@ fun ProjectBoardScreen(
         ) { tabIndex ->
             when (tabIndex) {
                 0 -> {
-                    // TAB 1: SCRIPT
+                    // STAGE 0: NASKAH
                     val words = scriptText.split(Regex("\\s+")).filter { it.isNotBlank() }.size
                     val estMin = (words / 130f)
                     val estSec = Math.round(estMin * 60)
@@ -726,7 +727,7 @@ fun ProjectBoardScreen(
                 }
 
                 1 -> {
-                    // TAB 2: VOICE
+                    // STAGE 1: VOICE
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -978,7 +979,7 @@ fun ProjectBoardScreen(
                 }
 
                 2 -> {
-                    // TAB 3: VISUAL
+                    // STAGE 2: SCENE (visual)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1363,7 +1364,7 @@ fun ProjectBoardScreen(
                 }
 
                 3 -> {
-                    // TAB 4: ASSETS (visual gallery)
+                    // STAGE 3: ASET (galeri media)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1587,7 +1588,7 @@ fun ProjectBoardScreen(
                 }
 
                 4 -> {
-                    // TAB 4: EXPORT
+                    // STAGE 4: RENDER (export & publish kit)
                     val visualsCount = scenesList.count { it.visual.isNotBlank() }
                     val totalScenes = scenesList.size
                     val totalDuration = scenesList.sumOf { it.duration.toDouble() }
@@ -2043,7 +2044,7 @@ fun ProjectBoardScreen(
         }
 
         // TAB SEGMENTED: Ringkasan | Scene | Render
-        val inSummary = selectedBoardTab == 0 || selectedBoardTab == 1 || selectedBoardTab == 3
+        val inSummary = selectedBoardTab in BOARD_SUMMARY_INDEXES
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2056,7 +2057,7 @@ fun ProjectBoardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    summaryTabs.forEach { (label, stage) ->
+                    BOARD_SUMMARY_STAGES.forEach { (label, stage) ->
                         val isSelected = selectedBoardTab == stage
                         Box(
                             modifier = Modifier
@@ -2085,8 +2086,8 @@ fun ProjectBoardScreen(
                     .background(StudioSurface),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("Ringkasan" to 0, "Scene" to 2, "Render" to 4).forEach { (label, target) ->
-                    val isSelected = if (target == 0) inSummary else selectedBoardTab == target
+                BOARD_MAIN_TABS.forEach { (label, target) ->
+                    val isSelected = if (target == BOARD_SCRIPT) inSummary else selectedBoardTab == target
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2094,7 +2095,7 @@ fun ProjectBoardScreen(
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isSelected) StudioSurfaceElevated else Color.Transparent)
                             .clickable {
-                                if (target != 0 || !inSummary) selectedBoardTab = target
+                                if (target != BOARD_SCRIPT || !inSummary) selectedBoardTab = target
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2177,11 +2178,11 @@ fun ProjectBoardScreen(
     // CO-PILOT MODAL BOTTOM SHEET
     if (showCopilotSheet) {
         val currentStageName = when (selectedBoardTab) {
-            0 -> "Script"
-            1 -> "Voice"
-            2 -> "Visual"
-            3 -> "Assets"
-            4 -> "Export"
+            BOARD_SCRIPT -> "Script"
+            BOARD_VOICE -> "Voice"
+            BOARD_SCENE -> "Visual"
+            BOARD_ASSETS -> "Assets"
+            BOARD_RENDER -> "Export"
             else -> "Script"
         }
         val agentMessages by ChatController.messages.collectAsState()
@@ -2296,9 +2297,9 @@ fun ProjectBoardScreen(
                                     color = TextSecondary
                                 )
                                 val suggestions = when (selectedBoardTab) {
-                                    0 -> listOf("Perbaiki hook naskah agar lebih memikat", "Potong naskah menjadi adegan singkat", "Periksa durasi kata dan tempo")
-                                    1 -> listOf("Rekomendasikan karakter suara TTS yang cocok", "Sinkronkan durasi adegan dengan voiceover", "Berapa rasio volume BGM yang ideal?")
-                                    2 -> listOf("Buat visual prompt cinematik untuk adegan ini", "Terapkan pola ritme cepat", "Tinjau variasi framing adegan")
+                                    BOARD_SCRIPT -> listOf("Perbaiki hook naskah agar lebih memikat", "Potong naskah menjadi adegan singkat", "Periksa durasi kata dan tempo")
+                                    BOARD_VOICE -> listOf("Rekomendasikan karakter suara TTS yang cocok", "Sinkronkan durasi adegan dengan voiceover", "Berapa rasio volume BGM yang ideal?")
+                                    BOARD_SCENE -> listOf("Buat visual prompt cinematik untuk adegan ini", "Terapkan pola ritme cepat", "Tinjau variasi framing adegan")
                                     else -> listOf("Bantu render dengan resolusi 1080p", "Buat teks publish kit deskripsi dan tag", "Periksa safe-zone subtitle")
                                 }
                                 suggestions.forEach { promptSuggestion ->
