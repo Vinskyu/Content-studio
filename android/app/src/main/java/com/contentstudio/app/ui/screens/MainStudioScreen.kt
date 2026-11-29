@@ -69,7 +69,7 @@ sealed interface StudioNavState {
     object SettingsAiKeys : StudioNavState
     object SettingsRuntime : StudioNavState
     object Extensions : StudioNavState
-    object Voiceover : StudioNavState
+    data class Voiceover(val returnTo: StudioNavState = Lobby(StudioTab.SETTINGS)) : StudioNavState
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -100,8 +100,8 @@ fun MainStudioScreen(
             is StudioNavState.ProjectDetail -> navState = StudioNavState.Lobby(StudioTab.PROJECTS)
             StudioNavState.SettingsAiKeys,
             StudioNavState.SettingsRuntime,
-            StudioNavState.Extensions,
-            StudioNavState.Voiceover -> navState = StudioNavState.Lobby(StudioTab.SETTINGS)
+            StudioNavState.Extensions -> navState = StudioNavState.Lobby(StudioTab.SETTINGS)
+            is StudioNavState.Voiceover -> navState = state.returnTo
             is StudioNavState.Lobby -> {
                 if (state.tab != StudioTab.CHAT) {
                     navState = StudioNavState.Lobby(StudioTab.CHAT)
@@ -140,7 +140,7 @@ fun MainStudioScreen(
                     is StudioNavState.ProjectDetail -> ProjectBoardScreen(
                         workspaceName = state.name,
                         onBack = { navState = StudioNavState.Lobby(StudioTab.PROJECTS) },
-                        onNavigateToVoice = { navState = StudioNavState.Voiceover },
+                        onNavigateToVoice = { navState = StudioNavState.Voiceover(state) },
                         onNavigateToAgent = {
                             LinuxRuntimeManager.setActiveWorkspace(state.name)
                             navState = StudioNavState.Lobby(StudioTab.CHAT)
@@ -150,8 +150,8 @@ fun MainStudioScreen(
                             .imePadding(),
                     )
 
-                    StudioNavState.Voiceover -> VoiceoverScreen(
-                        onBack = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
+                    is StudioNavState.Voiceover -> VoiceoverScreen(
+                        onBack = { navState = state.returnTo },
                         modifier = Modifier
                             .navigationBarsPadding()
                             .imePadding(),
@@ -194,7 +194,7 @@ fun MainStudioScreen(
                         onOpenAiKeys = { navState = StudioNavState.SettingsAiKeys },
                         onOpenRuntime = { navState = StudioNavState.SettingsRuntime },
                         onOpenExtensions = { navState = StudioNavState.Extensions },
-                        onOpenVoiceover = { navState = StudioNavState.Voiceover },
+                        onOpenVoiceover = { navState = StudioNavState.Voiceover(state) },
                     )
                 }
             }

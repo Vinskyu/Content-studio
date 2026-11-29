@@ -2300,6 +2300,7 @@ fun ProjectBoardScreen(
                                     BOARD_SCRIPT -> listOf("Perbaiki hook naskah agar lebih memikat", "Potong naskah menjadi adegan singkat", "Periksa durasi kata dan tempo")
                                     BOARD_VOICE -> listOf("Rekomendasikan karakter suara TTS yang cocok", "Sinkronkan durasi adegan dengan voiceover", "Berapa rasio volume BGM yang ideal?")
                                     BOARD_SCENE -> listOf("Buat visual prompt cinematik untuk adegan ini", "Terapkan pola ritme cepat", "Tinjau variasi framing adegan")
+                                    BOARD_ASSETS -> listOf("Cari stok visual pendukung untuk adegan ini", "Cek resolusi dan rasio aset agar lolos QA", "Sarankan prompt gambar untuk aset yang kurang")
                                     else -> listOf("Bantu render dengan resolusi 1080p", "Buat teks publish kit deskripsi dan tag", "Periksa safe-zone subtitle")
                                 }
                                 suggestions.forEach { promptSuggestion ->
