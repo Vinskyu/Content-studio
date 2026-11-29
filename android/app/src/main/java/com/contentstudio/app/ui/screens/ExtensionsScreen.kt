@@ -57,6 +57,7 @@ import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.ui.theme.StudioDangerRed
 import com.contentstudio.app.ui.theme.StudioSage
 import com.contentstudio.app.ui.theme.TextMuted
+import com.contentstudio.app.ui.theme.StudioTopBar
 import com.contentstudio.app.ui.theme.TextPrimary
 import com.contentstudio.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,12 @@ fun ExtensionsScreen(
             .fillMaxSize()
             .background(ExtBg)
     ) {
+        StudioTopBar(
+            title = "Ekstensi",
+            subtitle = "Skills, MCP & Media Engine",
+            onBack = onMenuClick
+        )
+
         // ── TAB SWITCHER ───────────────────────────────────────────────────────
         Row(
             modifier = Modifier

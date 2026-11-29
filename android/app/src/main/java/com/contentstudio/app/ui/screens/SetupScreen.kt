@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -158,6 +160,8 @@ fun SetupScreen(
         modifier = modifier
             .fillMaxSize()
             .background(BgDark)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -167,7 +171,7 @@ fun SetupScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
                 .background(SurfaceCard)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -199,7 +203,7 @@ fun SetupScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(CardHighlight)
-                                .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
@@ -294,7 +298,7 @@ fun SetupScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(ErrorCardBg)
-                        .border(1.dp, ErrorCardBorder, RoundedCornerShape(6.dp))
+                        .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(6.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -320,7 +324,7 @@ fun SetupScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .background(BgDark)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                     .clickable { showLogs = !showLogs }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -362,7 +366,7 @@ fun SetupScreen(
                         .height(180.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(BgDark)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                         .padding(10.dp)
                 ) {
                     LazyColumn(

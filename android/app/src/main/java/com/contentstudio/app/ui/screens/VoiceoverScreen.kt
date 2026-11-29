@@ -561,7 +561,7 @@ fun VoiceoverScreen(
                     .padding(12.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(SurfaceCard)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                     .padding(12.dp)
             ) {
                 Text(
@@ -578,7 +578,7 @@ fun VoiceoverScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(SurfaceCard)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(0.dp))
+                .border(0.5.dp, BorderSubtle, RoundedCornerShape(0.dp))
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -587,7 +587,7 @@ fun VoiceoverScreen(
                     .weight(1f)
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (activeModeIndex == 0) ActionSolidBg else CardHighlight)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                     .clickable { activeModeIndex = 0 }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
@@ -606,7 +606,7 @@ fun VoiceoverScreen(
                     .weight(1f)
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (activeModeIndex == 1) ActionSolidBg else CardHighlight)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                     .clickable { activeModeIndex = 1 }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
@@ -629,7 +629,7 @@ fun VoiceoverScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(ErrorCardBg)
-                    .border(1.dp, ErrorCardBorder, RoundedCornerShape(4.dp))
+                    .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(4.dp))
                     .padding(10.dp)
             ) {
                 Text(
@@ -647,7 +647,7 @@ fun VoiceoverScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(SurfaceCard)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                     .padding(10.dp)
             ) {
                 Text(
@@ -674,7 +674,7 @@ fun VoiceoverScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(SurfaceCard)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -699,7 +699,7 @@ fun VoiceoverScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(if (isSelected) ActionSolidBg else CardHighlight)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                         .clickable { selectedVoiceIndex = idx }
                                         .padding(vertical = 6.dp),
                                     contentAlignment = Alignment.Center
@@ -838,7 +838,7 @@ fun VoiceoverScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(CardHighlight)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                     .clickable { openScriptPicker("tts") }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
@@ -858,7 +858,7 @@ fun VoiceoverScreen(
                                 .height(120.dp)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(InputContainerBg)
-                                .border(1.dp, InputContainerBorder, RoundedCornerShape(4.dp))
+                                .border(0.5.dp, InputContainerBorder, RoundedCornerShape(4.dp))
                                 .padding(10.dp)
                         ) {
                             if (ttsScriptText.isEmpty()) {
@@ -944,7 +944,7 @@ fun VoiceoverScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(SurfaceCard)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -967,7 +967,7 @@ fun VoiceoverScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(CardHighlight)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                         .clickable {
                                             if (promptFontSizeSp > 14) promptFontSizeSp -= 2
                                         }
@@ -986,7 +986,7 @@ fun VoiceoverScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(CardHighlight)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                         .clickable {
                                             if (promptFontSizeSp < 24) promptFontSizeSp += 2
                                         }
@@ -1005,7 +1005,7 @@ fun VoiceoverScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(if (isAutoScroll) ActionSolidBg else CardHighlight)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                         .clickable { isAutoScroll = !isAutoScroll }
                                         .padding(horizontal = 7.dp, vertical = 3.dp)
                                 ) {
@@ -1022,7 +1022,7 @@ fun VoiceoverScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(CardHighlight)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                         .clickable { openScriptPicker("teleprompter") }
                                         .padding(horizontal = 7.dp, vertical = 3.dp)
                                 ) {
@@ -1078,7 +1078,7 @@ fun VoiceoverScreen(
                                 .height(200.dp)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(InputContainerBg)
-                                .border(1.dp, InputContainerBorder, RoundedCornerShape(4.dp))
+                                .border(0.5.dp, InputContainerBorder, RoundedCornerShape(4.dp))
                                 .padding(12.dp)
                         ) {
                             if (teleprompterText.isEmpty()) {
@@ -1288,7 +1288,7 @@ fun VoiceoverScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(SurfaceCard)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                             .padding(20.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1317,7 +1317,7 @@ fun VoiceoverScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isPlaying) CardHighlight else SurfaceCard)
-                            .border(1.dp, if (isPlaying) TextPrimary else BorderSubtle, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, if (isPlaying) TextPrimary else BorderSubtle, RoundedCornerShape(6.dp))
                             .padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -1365,7 +1365,7 @@ fun VoiceoverScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(if (isPlaying) ActionSolidBg else CardHighlight)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                     .clickable { playAudio(item.file) }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
@@ -1382,7 +1382,7 @@ fun VoiceoverScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(CardHighlight)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                     .clickable {
                                         if (!isMastering) {
                                             isMastering = true
@@ -1419,7 +1419,7 @@ fun VoiceoverScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(CardHighlight)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                     .clickable {
                                         if (playingFile == item.file) {
                                             stopPlayback()
@@ -1483,7 +1483,7 @@ fun VoiceoverScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(CardHighlight)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                     .clickable { loadSelectedScript(scriptFile) }
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
@@ -1558,7 +1558,7 @@ fun VoiceoverScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(if (isSelected) ActionSolidBg else CardHighlight)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                                     .clickable {
                                         scope.launch(Dispatchers.IO) {
                                             LinuxRuntimeManager.setActiveWorkspace(projName)

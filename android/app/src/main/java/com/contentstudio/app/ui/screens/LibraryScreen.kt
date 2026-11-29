@@ -60,6 +60,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
@@ -587,6 +588,7 @@ fun LibraryScreen(
         modifier = modifier
             .fillMaxSize()
             .background(LibMatteBg)
+            .statusBarsPadding()
     ) {
         // 1. TOP 3-TAB BAR: Channels | Templates | Media (matte, no 1dp border)
         Row(
@@ -1310,6 +1312,7 @@ fun LibraryScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .navigationBarsPadding()
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -1380,8 +1383,46 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(LibMatteElevated)
+                                    .clickable {
+                                        try {
+                                            val target = File(item.fullPath)
+                                            if (!target.exists()) {
+                                                actionStatus = "File tidak ditemukan"
+                                            } else {
+                                                val uri = FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    target
+                                                )
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = LinuxRuntimeManager.getMimeType(target.name)
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(Intent.createChooser(send, "Bagikan file"))
+                                            }
+                                        } catch (e: Exception) {
+                                            actionStatus = "Gagal membagikan: ${e.message}"
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Bagikan",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                            }
+
                             StudioDangerButton(
-                                text = "Hapus Permanen",
+                                text = "Hapus",
                                 onClick = {
                                     scope.launch(Dispatchers.IO) {
                                         val ok = LinuxRuntimeManager.deleteMediaFiles(listOf(item.path))

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
@@ -89,6 +91,8 @@ fun AuthScreen(
         modifier = modifier
             .fillMaxSize()
             .background(BgDark)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -98,7 +102,7 @@ fun AuthScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
                 .background(SurfaceCard)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -118,7 +122,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(CardHighlight)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -153,7 +157,7 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(BgDark)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                         .padding(12.dp)
                 ) {
                     Text(
@@ -171,7 +175,7 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(ErrorCardBg)
-                        .border(1.dp, ErrorCardBorder, RoundedCornerShape(6.dp))
+                        .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(6.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -191,7 +195,7 @@ fun AuthScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(CardHighlight)
-                                .border(1.dp, ErrorCardBorder, RoundedCornerShape(4.dp))
+                                .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(4.dp))
                                 .clickable {
                                     clipboardManager.setText(AnnotatedString(lastAuthError!!))
                                     copiedError = true
@@ -281,7 +285,7 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(BgDark)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -302,7 +306,7 @@ fun AuthScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(SurfaceCard)
-                                    .border(1.dp, InputContainerBorder, RoundedCornerShape(4.dp))
+                                    .border(0.5.dp, InputContainerBorder, RoundedCornerShape(4.dp))
                                     .padding(horizontal = 10.dp, vertical = 9.dp)
                             ) {
                                 if (authCodeInput.isEmpty()) {
