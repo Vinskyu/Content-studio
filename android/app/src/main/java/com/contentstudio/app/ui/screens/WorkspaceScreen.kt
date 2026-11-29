@@ -1,9 +1,6 @@
 package com.contentstudio.app.ui.screens
 
 import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,8 +60,6 @@ import com.contentstudio.app.runtime.WorkspaceFileItem
 import com.contentstudio.app.runtime.WorkspaceSummary
 import com.contentstudio.app.ui.theme.ActionSolidBg
 import com.contentstudio.app.ui.theme.ActionSolidText
-import com.contentstudio.app.ui.theme.BadgeGreenBg
-import com.contentstudio.app.ui.theme.BadgeGreenText
 import com.contentstudio.app.ui.theme.BgDark
 import com.contentstudio.app.ui.theme.BorderSubtle
 import com.contentstudio.app.ui.theme.CardHighlight
@@ -80,16 +75,12 @@ import com.contentstudio.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
-import com.contentstudio.app.ui.theme.StudioBadge
 import com.contentstudio.app.ui.theme.StudioDangerRed
-import com.contentstudio.app.ui.theme.StudioSage
 import java.util.Locale
 
 @Composable
@@ -106,7 +97,6 @@ fun WorkspaceScreen(
 
     val activeWorkspace by LinuxRuntimeManager.activeWorkspace.collectAsState()
     var selectedProjectForBoard by remember { mutableStateOf<String?>(null) }
-    var activeTab by remember { mutableStateOf("projects") } // "projects", "channels", or "patterns"
 
     val workspaces = remember { mutableStateListOf<WorkspaceSummary>() }
     val channels = remember { mutableStateListOf<ChannelProfile>() }
@@ -345,28 +335,6 @@ fun WorkspaceScreen(
                     actionStatus = "Tersimpan di ${exportRes.getOrThrow()}"
                 } else {
                     actionStatus = "Gagal menyimpan: ${exportRes.exceptionOrNull()?.message}"
-                }
-            }
-        }
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null || activeWorkspace.isBlank()) return@rememberLauncherForActivityResult
-        isBusy = true
-        actionStatus = "Mengimpor aset..."
-        scope.launch(Dispatchers.IO) {
-            val result = LinuxRuntimeManager.importAssetToWorkspace(context, activeWorkspace, uri)
-            withContext(Dispatchers.Main) {
-                isBusy = false
-                if (result.isSuccess) {
-                    val file = result.getOrThrow()
-                    actionStatus = "Aset berhasil diimpor: ${file.name}"
-                    loadWorkspaceFiles(activeWorkspace)
-                    refreshWorkspaces()
-                } else {
-                    actionStatus = "Gagal impor aset: ${result.exceptionOrNull()?.message}"
                 }
             }
         }

@@ -4,11 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,14 +41,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
@@ -71,7 +64,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import coil.compose.AsyncImage
-import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -82,7 +74,6 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -92,7 +83,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -108,13 +98,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.contentstudio.app.runtime.ActionPlanCardData
@@ -125,12 +112,9 @@ import com.contentstudio.app.ui.components.StudioMarkdownText
 import com.contentstudio.app.ui.components.StudioModelPickerSheet
 import com.contentstudio.app.ui.components.StudioThinkingBlock
 import androidx.activity.compose.BackHandler
-import com.contentstudio.app.runtime.MemoryEntry
 import com.contentstudio.app.runtime.StockMediaItem
 import com.contentstudio.app.runtime.WorkspaceSummary
 import com.contentstudio.app.ui.theme.StudioAccent
-import com.contentstudio.app.ui.theme.StudioBg
-import com.contentstudio.app.ui.theme.StudioBorder
 import com.contentstudio.app.ui.theme.StudioDangerBg
 import com.contentstudio.app.ui.theme.StudioDangerRed
 import com.contentstudio.app.ui.theme.StudioDangerText
@@ -141,7 +125,6 @@ import com.contentstudio.app.runtime.ChatSessionSummary
 import com.contentstudio.app.ui.theme.StudioSage
 import com.contentstudio.app.ui.theme.StudioSecondaryButton
 import com.contentstudio.app.ui.theme.StudioSurface
-import com.contentstudio.app.ui.theme.StudioSurfaceElevated
 import com.contentstudio.app.ui.theme.StudioTextField
 import com.contentstudio.app.ui.theme.TextMuted
 import com.contentstudio.app.ui.theme.TextPrimary
@@ -186,7 +169,6 @@ fun ChatScreen(
     val lastError by ChatController.lastError.collectAsState()
     val thinkingStartMs by ChatController.thinkingStartTimeMs.collectAsState()
     val thinkingEntries by ChatController.thinkingEntries.collectAsState()
-    val chatMode by ChatController.chatMode.collectAsState()
     val draftText by ChatController.draftText.collectAsState()
     val pendingAttachments by ChatController.pendingAttachments.collectAsState()
     val draftPrompt by ChatController.draftPrompt.collectAsState()

@@ -1,7 +1,6 @@
 package com.contentstudio.app.ui.screens
 
 import android.content.Intent
-import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,8 +10,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -37,16 +34,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,13 +86,10 @@ import com.contentstudio.app.runtime.ChannelProfile
 import com.contentstudio.app.runtime.LibraryAssetItem
 import androidx.activity.compose.BackHandler
 import com.contentstudio.app.runtime.LinuxRuntimeManager
-import com.contentstudio.app.ui.components.StudioMediaThumbnail
 import com.contentstudio.app.ui.components.StudioMediaPlayerDialog
 import com.contentstudio.app.runtime.PatternBeat
 import com.contentstudio.app.runtime.PatternItem
 import com.contentstudio.app.runtime.WorkspaceSummary
-import com.contentstudio.app.ui.theme.ActionSolidBg
-import com.contentstudio.app.ui.theme.ActionSolidText
 import com.contentstudio.app.ui.theme.BadgeGreenText
 import com.contentstudio.app.ui.theme.ErrorCardBg
 import com.contentstudio.app.ui.theme.ErrorCardText
@@ -118,8 +109,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 private val LibMatteBg = Color(0xFF0B0C0E)
@@ -143,10 +132,8 @@ fun LibraryScreen(
     var selectedFolderTab by remember { mutableStateOf("finished") }
     var previewGalleryItem by remember { mutableStateOf<com.contentstudio.app.runtime.GalleryFileItem?>(null) }
     val studioMedia = remember { mutableStateListOf<com.contentstudio.app.runtime.StudioMediaFile>() }
-    var selectedMediaFilter by remember { mutableStateOf("All") }
     var selectedStudioMedia by remember { mutableStateOf<com.contentstudio.app.runtime.StudioMediaFile?>(null) }
     var selectedCategory by remember { mutableStateOf("all") }
-    var searchQuery by remember { mutableStateOf("") }
     var mediaSelectionMode by remember { mutableStateOf(false) }
     val selectedMediaPaths = remember { mutableStateListOf<String>() }
     var pendingMediaDelete by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -578,10 +565,6 @@ fun LibraryScreen(
                 }
             }
         }
-    }
-
-    val filteredAssets = assets.filter {
-        searchQuery.isBlank() || it.name.contains(searchQuery.trim(), ignoreCase = true)
     }
 
     Column(

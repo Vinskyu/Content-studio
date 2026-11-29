@@ -1,7 +1,6 @@
 package com.contentstudio.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -132,7 +131,6 @@ fun SettingsAiKeysScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val models by StudioRepository.modelsState.collectAsState()
 
