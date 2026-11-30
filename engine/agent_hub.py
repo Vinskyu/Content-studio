@@ -50,6 +50,8 @@ BRIEF_INSTRUCTION = (
 )
 
 
+# `custom` sengaja tidak ada di AGENT_ORDER: endpoint custom bukan agen resmi
+# Agent Hub dan hanya dipakai task_router sebagai jalur cadangan.
 def _providers(catalog):
     providers = (catalog or {}).get("providers") or []
     if isinstance(providers, dict):
