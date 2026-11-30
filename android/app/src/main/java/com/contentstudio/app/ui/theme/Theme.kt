@@ -1,6 +1,5 @@
 package com.contentstudio.app.ui.theme
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -8,25 +7,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val DarkColorScheme = darkColorScheme(
-    primary = ActionSolidBg,
-    onPrimary = ActionSolidText,
-    primaryContainer = CardHighlight,
-    onPrimaryContainer = TextPrimary,
-    background = BgDark,
-    onBackground = TextPrimary,
-    surface = SurfaceCard,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceCard,
-    onSurfaceVariant = TextSecondary,
-    outline = BorderSubtle
+    primary = StudioDesignSystem.TextPrimary,
+    onPrimary = StudioDesignSystem.TextOnLight,
+    primaryContainer = StudioDesignSystem.BgPressed,
+    onPrimaryContainer = StudioDesignSystem.TextPrimary,
+    background = StudioDesignSystem.BgCanvas,
+    onBackground = StudioDesignSystem.TextPrimary,
+    surface = StudioDesignSystem.BgSurface,
+    onSurface = StudioDesignSystem.TextPrimary,
+    surfaceVariant = StudioDesignSystem.BgElevated,
+    onSurfaceVariant = StudioDesignSystem.TextSecondary,
+    outline = StudioDesignSystem.DividerSubtle,
 )
 
 val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(4.dp),
-    medium = RoundedCornerShape(6.dp),
-    large = RoundedCornerShape(6.dp),
-    extraLarge = RoundedCornerShape(6.dp)
+    extraSmall = StudioDesignSystem.ShapeInner,
+    small = StudioDesignSystem.ShapeInner,
+    medium = StudioDesignSystem.ShapeButton,
+    large = StudioDesignSystem.ShapeCard,
+    extraLarge = StudioDesignSystem.ShapeSheet,
 )
 
 @Composable
@@ -35,6 +34,6 @@ fun ContentStudioTheme(content: @Composable () -> Unit) {
         colorScheme = DarkColorScheme,
         typography = Typography,
         shapes = AppShapes,
-        content = content
+        content = content,
     )
 }

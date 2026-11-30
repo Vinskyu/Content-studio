@@ -12,335 +12,328 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import com.contentstudio.app.runtime.ChatController
 import com.contentstudio.app.runtime.LinuxRuntimeManager
-import com.contentstudio.app.runtime.StudioRepository
+import com.contentstudio.app.ui.components.StudioStage
+import com.contentstudio.app.ui.theme.StudioHeaderDivider
+import com.contentstudio.app.ui.theme.StudioIconButton
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 
-enum class StudioTab(
-    val title: String,
-    val icon: ImageVector
-) {
-    CHAT("Chat", Icons.Outlined.AutoAwesome),
-    PROJECTS("Proyek", Icons.Outlined.VideoLibrary),
-    GALLERY("Galeri", Icons.Outlined.CollectionsBookmark),
-    SETTINGS("Pengaturan", Icons.Outlined.Settings)
+private val DS = StudioDesignSystem
+
+enum class StudioTab(val label: String) {
+    CHAT("Chat"),
+    PROJECTS("Proyek"),
+    GALLERY("Galeri"),
 }
 
-/** Satu sumber kebenaran navigasi: tidak ada lagi flag lepas yang saling bertabrakan. */
+/** Satu sumber kebenaran navigasi: tab utama dan layar anak di satu tumpukan. */
 sealed interface StudioNavState {
-    data class Lobby(val tab: StudioTab = StudioTab.PROJECTS) : StudioNavState
-    data class ProjectDetail(val name: String) : StudioNavState
-    object SettingsAiKeys : StudioNavState
-    object SettingsRuntime : StudioNavState
-    object Extensions : StudioNavState
-    data class Voiceover(val returnTo: StudioNavState = Lobby(StudioTab.SETTINGS)) : StudioNavState
+    data class Tab(val tab: StudioTab) : StudioNavState
+    data class Project(val name: String) : StudioNavState
+    data class Script(val name: String) : StudioNavState
+    data class Scenes(val name: String) : StudioNavState
+    data class Assets(val name: String) : StudioNavState
+    data class Render(val name: String) : StudioNavState
+    data class Voiceover(val name: String) : StudioNavState
+    data class Folder(val project: String) : StudioNavState
+    data class Preview(
+        val workspace: String,
+        val path: String,
+        val fullPath: String,
+        val isVideo: Boolean,
+    ) : StudioNavState
+    data object Settings : StudioNavState
+    data object ApiKeys : StudioNavState
+    data object Extensions : StudioNavState
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MainStudioScreen(
-    modifier: Modifier = Modifier
-) {
+fun MainStudioScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-
-    var navState by remember { mutableStateOf<StudioNavState>(StudioNavState.Lobby()) }
-
-    val isStreaming by ChatController.isStreaming.collectAsState()
+    val stack = remember { mutableStateListOf<StudioNavState>(StudioNavState.Tab(StudioTab.CHAT)) }
+    var lastBackPressMs by remember { mutableStateOf(0L) }
     val activeWorkspace by LinuxRuntimeManager.activeWorkspace.collectAsState()
-    val isImeVisible = WindowInsets.isImeVisible
 
     LaunchedEffect(Unit) {
         ChatController.ensureInitialized()
-        StudioRepository.bootstrap()
+        com.contentstudio.app.runtime.StudioRepository.bootstrap()
     }
 
-    val lobby = navState as? StudioNavState.Lobby
-    val showBottomBar = lobby != null && !isImeVisible
+    fun open(state: StudioNavState) {
+        stack.add(state)
+    }
 
-    var lastBackPressMs by remember { mutableStateOf(0L) }
+    fun openTab(tab: StudioTab) {
+        stack.clear()
+        stack.add(StudioNavState.Tab(tab))
+    }
+
+    fun openChatFor(project: String) {
+        LinuxRuntimeManager.setActiveWorkspace(project)
+        openTab(StudioTab.CHAT)
+    }
+
+    fun openStage(stage: StudioStage, project: String) {
+        if (project.isBlank()) return
+        val target = when (stage) {
+            StudioStage.SCRIPT -> StudioNavState.Script(project)
+            StudioStage.SCENES -> StudioNavState.Scenes(project)
+            StudioStage.ASSETS -> StudioNavState.Assets(project)
+            StudioStage.VOICE -> StudioNavState.Voiceover(project)
+            StudioStage.RENDER -> StudioNavState.Render(project)
+        }
+        open(target)
+    }
 
     BackHandler {
-        when (val state = navState) {
-            is StudioNavState.ProjectDetail -> navState = StudioNavState.Lobby(StudioTab.PROJECTS)
-            StudioNavState.SettingsAiKeys,
-            StudioNavState.SettingsRuntime,
-            StudioNavState.Extensions -> navState = StudioNavState.Lobby(StudioTab.SETTINGS)
-            is StudioNavState.Voiceover -> navState = state.returnTo
-            is StudioNavState.Lobby -> {
-                if (state.tab != StudioTab.CHAT) {
-                    navState = StudioNavState.Lobby(StudioTab.CHAT)
+        when {
+            stack.size > 1 -> stack.removeAt(stack.lastIndex)
+            stack.last() is StudioNavState.Tab && (stack.last() as StudioNavState.Tab).tab != StudioTab.CHAT ->
+                openTab(StudioTab.CHAT)
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    (context as? android.app.Activity)?.finish()
                 } else {
-                    val now = System.currentTimeMillis()
-                    if (now - lastBackPressMs < 2000L) {
-                        (context as? android.app.Activity)?.finish()
-                    } else {
-                        lastBackPressMs = now
-                        Toast.makeText(context, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
-                    }
+                    lastBackPressMs = now
+                    Toast.makeText(context, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(StudioDesignSystem.BgCanvas)
+            .background(DS.BgCanvas),
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            AnimatedContent(
-                targetState = navState,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
-                },
-                label = "studioNavTransition",
-                modifier = Modifier.fillMaxSize(),
-            ) { state ->
-                when (state) {
-                    is StudioNavState.ProjectDetail -> ProjectBoardScreen(
-                        workspaceName = state.name,
-                        onBack = { navState = StudioNavState.Lobby(StudioTab.PROJECTS) },
-                        onNavigateToVoice = { navState = StudioNavState.Voiceover(state) },
-                        onNavigateToAgent = {
-                            LinuxRuntimeManager.setActiveWorkspace(state.name)
-                            navState = StudioNavState.Lobby(StudioTab.CHAT)
-                        },
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .imePadding(),
+        AnimatedContent(
+            targetState = stack.last(),
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+            label = "studioNav",
+            modifier = Modifier.fillMaxSize(),
+        ) { state ->
+            when (state) {
+                is StudioNavState.Tab -> when (state.tab) {
+                    StudioTab.CHAT -> ChatScreen(
+                        onSelectTab = { openTab(it) },
+                        onOpenSettings = { open(StudioNavState.Settings) },
+                        onOpenStage = { stage, project -> openStage(stage, project) },
                     )
-
-                    is StudioNavState.Voiceover -> VoiceoverScreen(
-                        onBack = { navState = state.returnTo },
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .imePadding(),
+                    StudioTab.PROJECTS -> ProjectsScreen(
+                        onSelectTab = { openTab(it) },
+                        onOpenSettings = { open(StudioNavState.Settings) },
+                        onOpenProject = { open(StudioNavState.Project(it)) },
                     )
-
-                    StudioNavState.SettingsAiKeys -> SettingsAiKeysScreen(
-                        onBack = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .imePadding(),
-                    )
-
-                    StudioNavState.SettingsRuntime -> SettingsRuntimeScreen(
-                        onBack = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .imePadding(),
-                    )
-
-                    StudioNavState.Extensions -> ExtensionsScreen(
-                        onMenuClick = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .imePadding(),
-                    )
-
-                    is StudioNavState.Lobby -> LobbyContent(
-                        tab = state.tab,
-                        isStreaming = isStreaming,
-                        onSelectTab = { navState = StudioNavState.Lobby(it) },
-                        onOpenProject = { navState = StudioNavState.ProjectDetail(it) },
-                        onOpenBoard = {
-                            if (activeWorkspace.isNotBlank()) {
-                                navState = StudioNavState.ProjectDetail(activeWorkspace)
-                            } else {
-                                navState = StudioNavState.Lobby(StudioTab.PROJECTS)
-                            }
-                        },
-                        onOpenSettings = { navState = StudioNavState.Lobby(StudioTab.SETTINGS) },
-                        onOpenAiKeys = { navState = StudioNavState.SettingsAiKeys },
-                        onOpenRuntime = { navState = StudioNavState.SettingsRuntime },
-                        onOpenExtensions = { navState = StudioNavState.Extensions },
-                        onOpenVoiceover = { navState = StudioNavState.Voiceover(state) },
+                    StudioTab.GALLERY -> GalleryScreen(
+                        onSelectTab = { openTab(it) },
+                        onOpenSettings = { open(StudioNavState.Settings) },
+                        onOpenFolder = { open(StudioNavState.Folder(it)) },
                     )
                 }
-            }
-        }
 
-        if (showBottomBar) {
-            StudioBottomBar(
-                activeTab = lobby?.tab ?: StudioTab.CHAT,
-                onSelectTab = { navState = StudioNavState.Lobby(it) }
-            )
+                is StudioNavState.Project -> ProjectDetailScreen(
+                    workspace = state.name,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenChat = { openChatFor(state.name) },
+                    onOpenStage = { stage -> openStage(stage, state.name) },
+                )
+
+                is StudioNavState.Script -> ScriptScreen(
+                    workspace = state.name,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenChat = { openChatFor(state.name) },
+                )
+
+                is StudioNavState.Scenes -> ScenesScreen(
+                    workspace = state.name,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenChat = { openChatFor(state.name) },
+                )
+
+                is StudioNavState.Assets -> AssetsScreen(
+                    workspace = state.name,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                )
+
+                is StudioNavState.Render -> RenderScreen(
+                    workspace = state.name,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onPreview = { path, isVideo ->
+                        open(StudioNavState.Preview(state.name, path, "", isVideo))
+                    },
+                )
+
+                is StudioNavState.Voiceover -> VoiceoverScreen(
+                    workspace = state.name,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                )
+
+                is StudioNavState.Folder -> GalleryFolderScreen(
+                    project = state.project,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onPreview = { path, fullPath, isVideo ->
+                        open(StudioNavState.Preview(state.project, path, fullPath, isVideo))
+                    },
+                )
+
+                is StudioNavState.Preview -> PreviewScreen(
+                    workspace = state.workspace,
+                    path = state.path,
+                    fullPath = state.fullPath,
+                    isVideo = state.isVideo,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onDeleted = { stack.removeAt(stack.lastIndex) },
+                )
+
+                StudioNavState.Settings -> SettingsScreen(
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenApiKeys = { open(StudioNavState.ApiKeys) },
+                    onOpenExtensions = { open(StudioNavState.Extensions) },
+                    onOpenVoiceover = {
+                        open(
+                            StudioNavState.Voiceover(activeWorkspace.ifBlank {
+                                com.contentstudio.app.runtime.StudioRepository.workspaces.value
+                                    .firstOrNull()?.name.orEmpty()
+                            }),
+                        )
+                    },
+                )
+
+                StudioNavState.ApiKeys -> ApiKeysScreen(
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                )
+
+                StudioNavState.Extensions -> ExtensionsScreen(
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                )
+            }
         }
     }
 }
 
+/**
+ * Bar atas bersama untuk tiga tab utama: judul, pemilih model (khusus Chat),
+ * tab Chat | Proyek | Galeri, dan ikon Pengaturan.
+ */
 @Composable
-private fun LobbyContent(
-    tab: StudioTab,
-    isStreaming: Boolean,
+internal fun StudioTabHeader(
+    title: String,
+    selectedTab: StudioTab,
     onSelectTab: (StudioTab) -> Unit,
-    onOpenProject: (String) -> Unit,
-    onOpenBoard: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAiKeys: () -> Unit,
-    onOpenRuntime: () -> Unit,
-    onOpenExtensions: () -> Unit,
-    onOpenVoiceover: () -> Unit,
+    modelLabel: String? = null,
+    onOpenModel: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(StudioDesignSystem.BgCanvas)
-    ) {
-        if (tab != StudioTab.CHAT && isStreaming) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .background(StudioDesignSystem.BgSurface)
-                    .clickable { onSelectTab(StudioTab.CHAT) }
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(StudioDesignSystem.AccentBlue)
-                )
-                Text(
-                    text = "AI Agent sedang memproses tugas. Ketuk untuk melihat",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = StudioDesignSystem.TextPrimary
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            when (tab) {
-                StudioTab.CHAT -> ChatScreen(
-                    onOpenBoard = onOpenBoard,
-                    onNavigateToExtensions = { onSelectTab(StudioTab.SETTINGS) },
-                    onOpenSettings = onOpenSettings,
-                )
-                StudioTab.PROJECTS -> WorkspaceScreen(
-                    onOpenProject = onOpenProject,
-                    onOpenQuickVoice = onOpenVoiceover,
-                )
-                StudioTab.GALLERY -> LibraryScreen()
-                StudioTab.SETTINGS -> SettingsScreen(
-                    onOpenAiKeys = onOpenAiKeys,
-                    onOpenRuntime = onOpenRuntime,
-                    onOpenExtensions = onOpenExtensions,
-                    onOpenVoiceover = onOpenVoiceover,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StudioBottomBar(
-    activeTab: StudioTab,
-    onSelectTab: (StudioTab) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(StudioDesignSystem.BgCanvas)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(StudioDesignSystem.DividerSubtle)
-        )
-
+    Column(modifier = Modifier.fillMaxWidth().background(DS.BgCanvas)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
+                .statusBarsPadding()
+                .height(DS.TopBarHeight)
+                .padding(horizontal = DS.Space16),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+            horizontalArrangement = Arrangement.spacedBy(DS.Space8),
         ) {
-            StudioTab.values().forEach { item ->
-                val isActive = activeTab == item
-                val contentColor = if (isActive) StudioDesignSystem.TextPrimary else StudioDesignSystem.TextMuted
-
+            Text(
+                text = title,
+                style = DS.TypeTitle,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (modelLabel != null && onOpenModel != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(DS.ShapeButton)
+                        .background(DS.BgSurface)
+                        .clickable(onClick = onOpenModel)
+                        .padding(horizontal = DS.Space10, vertical = DS.Space6),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space2),
+                ) {
+                    Text(
+                        text = modelLabel,
+                        style = DS.TypeMeta,
+                        color = DS.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ExpandMore,
+                        contentDescription = "Pilih model",
+                        tint = DS.TextMuted,
+                        modifier = Modifier.size(DS.IconSizeSmall),
+                    )
+                }
+            }
+            if (action != null) action()
+            StudioIconButton(
+                icon = Icons.Outlined.Settings,
+                contentDescription = "Pengaturan",
+                onClick = onOpenSettings,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(DS.TabStripHeight)
+                .padding(horizontal = DS.Space16),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DS.Space20),
+        ) {
+            StudioTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(StudioDesignSystem.ShapeChip)
-                        .clickable { onSelectTab(item) }
-                        .padding(vertical = 4.dp),
+                        .height(DS.TabStripHeight)
+                        .clickable { onSelectTab(tab) },
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    Text(
+                        text = tab.label,
+                        style = if (selected) DS.TypeTab.copy(color = DS.TextPrimary) else DS.TypeTab,
+                    )
+                    Spacer(modifier = Modifier.height(DS.Space4))
                     Box(
                         modifier = Modifier
-                            .clip(StudioDesignSystem.ShapeChip)
-                            .background(if (isActive) StudioDesignSystem.BgElevated else Color.Transparent)
-                            .padding(horizontal = 14.dp, vertical = 3.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.title,
-                            tint = contentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Text(
-                        text = item.title,
-                        fontSize = 11.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                        color = contentColor
+                            .width(DS.TabIndicatorWidth)
+                            .height(DS.TabIndicatorHeight)
+                            .background(if (selected) DS.TextPrimary else DS.BgCanvas),
                     )
                 }
             }
         }
+        StudioHeaderDivider()
     }
 }

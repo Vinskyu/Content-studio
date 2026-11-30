@@ -1,140 +1,41 @@
 package com.contentstudio.app.ui.theme
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-// ── Flat Matte Dark Color Palette (V3) ───────────────────────────────────────
-val StudioBg = StudioDesignSystem.BgCanvas
-val StudioSurface = StudioDesignSystem.BgSurface
-val StudioSurfaceElevated = StudioDesignSystem.BgElevated
-val StudioBorder = StudioDesignSystem.DividerSubtle
+private val DS = StudioDesignSystem
 
-val StudioPrimary = Color(0xFFF2F4F8)
-val StudioPrimaryText = Color(0xFF0B0C0E)
-
-val StudioSecondary = StudioDesignSystem.BgElevated
-val StudioSecondaryText = Color(0xFFF2F4F8)
-
-val StudioDangerBg = Color(0xFF2A1417)
-val StudioDangerText = StudioDesignSystem.AccentDanger
-val StudioDangerRed = Color(0xFFD96B6B)
-
-val StudioAccent = Color(0xFF5E81AC)
-val StudioAccentLight = Color(0xFFE6E9EF)
-val StudioSage = Color(0xFF67C28C)
-val StudioBadgeGreenBg = Color(0xFF102619)
-val StudioBadgeGreenText = Color(0xFF4ADE80)
-
-val TextPrimary = StudioDesignSystem.TextPrimary
-val TextSecondary = StudioDesignSystem.TextSecondary
-val TextMuted = StudioDesignSystem.TextMuted
-
-// ── Smooth Organic Animation Helpers ────────────────────────────────────────
-
-fun studioLobbyTransition(): ContentTransform {
-    return (slideInHorizontally(
-        animationSpec = tween(240, easing = FastOutSlowInEasing),
-        initialOffsetX = { it / 5 }
-    ) + fadeIn(tween(240, easing = FastOutSlowInEasing))) togetherWith (
-        slideOutHorizontally(
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
-            targetOffsetX = { -it / 5 }
-        ) + fadeOut(tween(180))
-    )
-}
-
-fun studioLobbyBackTransition(): ContentTransform {
-    return (slideInHorizontally(
-        animationSpec = tween(240, easing = FastOutSlowInEasing),
-        initialOffsetX = { -it / 5 }
-    ) + fadeIn(tween(240, easing = FastOutSlowInEasing))) togetherWith (
-        slideOutHorizontally(
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
-            targetOffsetX = { it / 5 }
-        ) + fadeOut(tween(180))
-    )
-}
-
-fun studioPipelineTransition(isForward: Boolean): ContentTransform {
-    return if (isForward) {
-        (slideInHorizontally(
-            animationSpec = tween(220, easing = FastOutSlowInEasing),
-            initialOffsetX = { it / 4 }
-        ) + fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith (
-            slideOutHorizontally(
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                targetOffsetX = { -it / 4 }
-            ) + fadeOut(tween(180))
-        )
-    } else {
-        (slideInHorizontally(
-            animationSpec = tween(220, easing = FastOutSlowInEasing),
-            initialOffsetX = { -it / 4 }
-        ) + fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith (
-            slideOutHorizontally(
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                targetOffsetX = { it / 4 }
-            ) + fadeOut(tween(180))
-        )
-    }
-}
-
-val StudioExpandEnter = fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = 420f))
-val StudioShrinkExit = fadeOut(tween(140)) + shrinkVertically()
-
-// ── Standard UI Components ──────────────────────────────────────────────────
+// ── Top bar ──────────────────────────────────────────────────────────────────
 
 @Composable
 fun StudioTopBar(
@@ -142,118 +43,87 @@ fun StudioTopBar(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
-    actions: @Composable (RowScope.() -> Unit)? = null
+    actions: @Composable (RowScope.() -> Unit)? = null,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .height(52.dp)
-            .background(StudioBg)
-            .border(0.5.dp, StudioBorder, RoundedCornerShape(0.dp))
-            .padding(horizontal = 12.dp)
-    ) {
+    Column(modifier = modifier.fillMaxWidth().background(DS.BgCanvas)) {
         Row(
-            modifier = Modifier.matchParentSize(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(DS.TopBarHeight)
+                .padding(horizontal = DS.Space16),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DS.Space8),
         ) {
-            Row(
-                modifier = Modifier.weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (onBack != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(StudioSecondary)
-                            .border(0.5.dp, StudioBorder, RoundedCornerShape(6.dp))
-                            .clickable { onBack() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.Center) {
+            if (onBack != null) {
+                StudioIconButton(
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Kembali",
+                    onClick = onBack,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = DS.TypeTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = title,
-                        fontFamily = FontFamily.Default,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
+                        text = subtitle,
+                        style = DS.TypeMeta,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            fontFamily = FontFamily.Default,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
-
             if (actions != null) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    actions()
-                }
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space4),
+                    content = actions,
+                )
             }
         }
     }
 }
 
 @Composable
-fun StudioCard(
+fun StudioHeaderDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DS.DividerThickness)
+            .background(DS.DividerSubtle),
+    )
+}
+
+// ── Tombol ───────────────────────────────────────────────────────────────────
+
+@Composable
+fun StudioIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit
+    enabled: Boolean = true,
+    tint: Color = DS.TextSecondary,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.98f else 1.0f,
-        label = "cardScale"
-    )
-
-    val baseModifier = modifier
-        .fillMaxWidth()
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .clip(RoundedCornerShape(8.dp))
-        .background(StudioSurface)
-        .animateContentSize()
-
-    val finalModifier = if (onClick != null) {
-        baseModifier.clickable(
-            interactionSource = interactionSource,
-            indication = null
-        ) { onClick() }
-    } else {
-        baseModifier
+    Box(
+        modifier = modifier
+            .size(DS.IconButtonSize)
+            .clip(DS.ShapeButton)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else DS.TextMuted,
+            modifier = Modifier.size(DS.IconSize),
+        )
     }
-
-    Column(
-        modifier = finalModifier.padding(14.dp),
-        content = content
-    )
 }
 
 @Composable
@@ -262,44 +132,18 @@ fun StudioPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    height: Dp = 40.dp
+    height: Dp = DS.ButtonHeight,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
-        label = "primaryBtnScale"
-    )
-
-    Button(
+    StudioButtonSurface(
+        text = text,
         onClick = onClick,
+        modifier = modifier,
         enabled = enabled,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(6.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = StudioPrimary,
-            contentColor = StudioPrimaryText,
-            disabledContainerColor = StudioSecondary,
-            disabledContentColor = TextMuted
-        ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .height(height)
-    ) {
-        Text(
-            text = text,
-            fontFamily = FontFamily.Default,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+        height = height,
+        container = DS.TextPrimary,
+        content = DS.TextOnLight,
+        horizontalPadding = DS.Space20,
+    )
 }
 
 @Composable
@@ -308,44 +152,18 @@ fun StudioSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    height: Dp = 40.dp
+    height: Dp = DS.ButtonHeight,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
-        label = "secBtnScale"
-    )
-
-    Button(
+    StudioButtonSurface(
+        text = text,
         onClick = onClick,
+        modifier = modifier,
         enabled = enabled,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(6.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = StudioSecondary,
-            contentColor = StudioSecondaryText,
-            disabledContainerColor = StudioSurface,
-            disabledContentColor = TextMuted
-        ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .height(height)
-    ) {
-        Text(
-            text = text,
-            fontFamily = FontFamily.Default,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+        height = height,
+        container = DS.BgElevated,
+        content = DS.TextPrimary,
+        horizontalPadding = DS.Space20,
+    )
 }
 
 @Composable
@@ -354,210 +172,204 @@ fun StudioDangerButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    height: Dp = 40.dp
+    height: Dp = DS.ButtonHeight,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
-        label = "dangerBtnScale"
-    )
-
-    Button(
+    StudioButtonSurface(
+        text = text,
         onClick = onClick,
+        modifier = modifier,
         enabled = enabled,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(6.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = StudioDangerBg,
-            contentColor = StudioDangerText,
-            disabledContainerColor = StudioSurface,
-            disabledContentColor = TextMuted
-        ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+        height = height,
+        container = DS.DangerSurface,
+        content = DS.AccentDanger,
+        horizontalPadding = DS.Space20,
+    )
+}
+
+@Composable
+private fun StudioButtonSurface(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    height: Dp,
+    container: Color,
+    content: Color,
+    horizontalPadding: Dp,
+) {
+    Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .height(height)
+            .clip(DS.ShapeButton)
+            .background(if (enabled) container else DS.BgElevated)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = horizontalPadding),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            fontFamily = FontFamily.Default,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = DS.TypeButton,
+            color = if (enabled) content else DS.TextMuted,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-fun StudioSmallButton(
+fun StudioTextAction(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    isPrimary: Boolean = false,
-    isDanger: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    tint: Color = DS.TextPrimary,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
-        label = "smallBtnScale"
-    )
-
-    val bg = when {
-        isPrimary -> StudioPrimary
-        isDanger -> StudioDangerBg
-        else -> StudioSecondary
-    }
-    val fg = when {
-        isPrimary -> StudioPrimaryText
-        isDanger -> StudioDangerText
-        else -> StudioSecondaryText
-    }
-
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (enabled) bg else StudioSurface)
-            .border(0.5.dp, StudioBorder, RoundedCornerShape(6.dp))
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null
-            ) { onClick() }
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
+            .clip(DS.ShapeButton)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = DS.Space8, vertical = DS.Space6),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (enabled) fg else TextMuted,
+            style = DS.TypeButton,
+            color = if (enabled) tint else DS.TextMuted,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }
+
+// ── Baris & kartu ────────────────────────────────────────────────────────────
+
+@Composable
+fun StudioCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    padding: Dp = DS.Space12,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val base = modifier
+        .fillMaxWidth()
+        .clip(DS.ShapeCard)
+        .background(DS.BgSurface)
+    val clickable = if (onClick != null) base.clickable(onClick = onClick) else base
+    Column(modifier = clickable.padding(padding), content = content)
+}
+
+@Composable
+fun StudioListRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    done: Boolean? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    val base = modifier
+        .fillMaxWidth()
+        .height(DS.RowHeight)
+        .background(DS.BgCanvas)
+    val clickable = if (onClick != null) base.clickable(onClick = onClick) else base
+    Row(
+        modifier = clickable.padding(horizontal = DS.Space16),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DS.Space10),
+    ) {
+        if (done != null) StudioStatusDot(done = done)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = DS.TypeHeader,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = DS.TypeMeta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) trailing()
+    }
+}
+
+@Composable
+fun StudioStatusDot(done: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(DS.DotSize)
+            .clip(DS.ShapeInner)
+            .background(if (done) DS.AccentSuccess else DS.DividerStrong),
+    )
+}
+
+@Composable
+fun StudioRowDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DS.DividerThickness)
+            .background(DS.DividerSubtle),
+    )
+}
+
+@Composable
+fun StudioSectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = DS.TypeLabel,
+        modifier = modifier.padding(horizontal = DS.Space16, vertical = DS.Space8),
+    )
+}
+
+// ── Segmen ───────────────────────────────────────────────────────────────────
 
 @Composable
 fun StudioSegmentedControl(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(StudioSurface)
-            .border(0.5.dp, StudioBorder, RoundedCornerShape(8.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .clip(DS.ShapeInput)
+            .background(DS.BgSurface)
+            .padding(DS.Space4),
+        horizontalArrangement = Arrangement.spacedBy(DS.Space4),
     ) {
         options.forEachIndexed { index, option ->
-            val isSelected = selectedIndex == index
+            val selected = index == selectedIndex
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (isSelected) Color(0xFF26262F) else Color.Transparent)
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 7.dp),
-                contentAlignment = Alignment.Center
+                    .height(DS.IconButtonSize)
+                    .clip(DS.ShapeInner)
+                    .background(if (selected) DS.BgPressed else Color.Transparent)
+                    .clickable { onSelect(index) },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = option,
-                    fontFamily = FontFamily.Default,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) StudioPrimary else TextMuted,
+                    style = DS.TypeTab,
+                    color = if (selected) DS.TextPrimary else DS.TextMuted,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-@Composable
-fun StudioSectionHeader(
-    title: String,
-    modifier: Modifier = Modifier,
-    action: @Composable (() -> Unit)? = null
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title.uppercase(),
-            fontFamily = FontFamily.Default,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = TextMuted,
-            letterSpacing = 0.8.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (action != null) {
-            action()
-        }
-    }
-}
-
-@Composable
-fun StudioBadge(
-    text: String,
-    modifier: Modifier = Modifier,
-    isGreen: Boolean = false,
-    isAccent: Boolean = false
-) {
-    val bg = when {
-        isGreen -> StudioBadgeGreenBg
-        isAccent -> Color(0xFF142433)
-        else -> StudioSecondary
-    }
-    val fg = when {
-        isGreen -> StudioBadgeGreenText
-        isAccent -> StudioAccent
-        else -> TextSecondary
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(bg)
-            .border(0.5.dp, StudioBorder, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = text,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = fg,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
+// ── Input ────────────────────────────────────────────────────────────────────
 
 @Composable
 fun StudioTextField(
@@ -567,7 +379,8 @@ fun StudioTextField(
     placeholder: String = "",
     singleLine: Boolean = true,
     minLines: Int = 1,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     BasicTextField(
         value = value,
@@ -576,31 +389,147 @@ fun StudioTextField(
         singleLine = singleLine,
         minLines = minLines,
         maxLines = maxLines,
-        textStyle = TextStyle(
-            color = TextPrimary,
-            fontSize = 13.sp,
-            fontFamily = FontFamily.Default
-        ),
-        cursorBrush = SolidColor(StudioPrimary),
+        keyboardOptions = keyboardOptions,
+        textStyle = DS.TypeBody,
+        cursorBrush = SolidColor(DS.TextPrimary),
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(StudioSurfaceElevated)
-                    .border(0.5.dp, StudioBorder, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .clip(DS.ShapeInput)
+                    .background(DS.BgSurface)
+                    .padding(horizontal = DS.Space12, vertical = DS.Space12),
             ) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(
-                        text = placeholder,
-                        fontFamily = FontFamily.Default,
-                        fontSize = 13.sp,
-                        color = TextMuted
-                    )
+                    Text(text = placeholder, style = DS.TypeBodySmall, color = DS.TextMuted)
                 }
                 innerTextField()
             }
-        }
+        },
     )
 }
+
+// ── Empty state ──────────────────────────────────────────────────────────────
+
+@Composable
+fun StudioEmptyState(
+    text: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = DS.Space24)
+            .padding(top = DS.Space32),
+        verticalArrangement = Arrangement.spacedBy(DS.Space12),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        Text(text = text, style = DS.TypeBodySmall)
+        StudioSecondaryButton(text = actionLabel, onClick = onAction, height = DS.SmallButtonHeight)
+    }
+}
+
+@Composable
+fun StudioInlineMessage(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = DS.TypeMeta,
+        color = DS.AccentDanger,
+        modifier = modifier.padding(horizontal = DS.Space16, vertical = DS.Space8),
+    )
+}
+
+// ── Sheet ────────────────────────────────────────────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StudioSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = DS.BgSurface,
+        shape = DS.ShapeSheet,
+        dragHandle = {
+            Spacer(
+                modifier = Modifier
+                    .padding(top = DS.Space10, bottom = DS.Space4)
+                    .size(width = DS.SheetHandleWidth, height = DS.SheetHandleHeight)
+                    .clip(DS.ShapeInner)
+                    .background(DS.DividerStrong),
+            )
+        },
+    ) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = DS.Space16)
+                .padding(bottom = DS.Space24),
+            verticalArrangement = Arrangement.spacedBy(DS.Space12),
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun StudioSheetTitle(title: String, subtitle: String? = null) {
+    Column {
+        Text(text = title, style = DS.TypeHeader)
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(DS.Space2))
+            Text(text = subtitle, style = DS.TypeMeta)
+        }
+    }
+}
+
+@Composable
+fun StudioProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DS.ProgressHeight)
+            .clip(DS.ShapeInner)
+            .background(DS.BgElevated),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .height(DS.ProgressHeight)
+                .background(DS.Accent),
+        )
+    }
+}
+
+@Composable
+fun StudioChoiceRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(DS.ShapeInput)
+            .background(if (selected) DS.BgPressed else DS.BgSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = DS.Space12, vertical = DS.Space12),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DS.Space10),
+    ) {
+        StudioStatusDot(done = selected)
+        Text(
+            text = label,
+            style = DS.TypeBody,
+            color = if (selected) DS.TextPrimary else DS.TextSecondary,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
