@@ -137,35 +137,97 @@ def auto_mode():
     }
 
 
-def resolve_for_task(task_type, agents):
-    """Pilih agen+model untuk satu task_type dari katalog terverifikasi.
-
-    Kuat: kandidat diberi skor reasoning lalu multimodal. Mekanis: kecepatan
-    ultra lebih dulu. Urutan agen hanya jadi penentu seri.
-    """
-    strong = task_type in STRONG_TASKS
-    candidates = []
-    for order, agent in enumerate(agents):
-        if not agent.get("ready"):
+def _catalog_from_agents(agents):
+    """Bentuk katalog provider dari daftar agen Agent Hub."""
+    providers = []
+    order = []
+    for agent in agents or []:
+        pid = str(agent.get("id") or "").strip()
+        if not pid:
             continue
-        for model in agent.get("models") or []:
-            caps = model.get("capabilities") or {}
-            if strong:
-                score = (2 if caps.get("reasoning") else 0) + (1 if caps.get("multimodal") else 0)
-                score = (score, 0 if str(caps.get("speed")) == "deep" else 1)
-            else:
-                score = (1 if str(caps.get("speed")) == "ultra" else 0, 0)
-            candidates.append((score, order, agent, model))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda row: (-row[0][0], row[0][1], row[1]))
-    _, _, agent, model = candidates[0]
+        order.append(pid)
+        providers.append({
+            "id": pid,
+            "label": str(agent.get("name") or agent.get("label") or pid),
+            "kind": str(agent.get("kind") or "direct"),
+            "configured": bool(agent.get("configured")),
+            "models": list(agent.get("models") or []),
+        })
+    return {"providers": providers, "fallback_order": order}
+
+
+def _usage_from_agents(agents):
+    """Ringkasan kuota gaya usage_tracker dari agen (untuk task_router)."""
+    providers = {}
+    for agent in agents or []:
+        pid = str(agent.get("id") or "")
+        if not pid:
+            continue
+        quota = agent.get("quota") if isinstance(agent.get("quota"), dict) else {}
+        providers[pid] = {
+            "status": str(quota.get("status") or "ok"),
+            "remaining": quota.get("remaining"),
+        }
+    return {"providers": providers}
+
+
+def _profile_for_task(task_type):
+    """Profil tugas untuk task_router tanpa klasifikasi teks ulang."""
+    from engine import task_router as tr
+
     return {
-        "agent": agent["id"],
-        "agent_name": agent["name"],
-        "model": model["id"],
-        "model_label": model.get("label") or model["id"],
-        "strong": strong,
+        "task_type": task_type,
+        "label": tr.TASK_LABELS.get(task_type, task_type),
+        "requires_multimodal": task_type == "multimodal_visual",
+        "requires_tools": task_type in ("pipeline_execution", "complex_agent"),
+        "requires_reasoning": task_type == "deep_creative",
+        "preferred_speed": {
+            "fast_chat": "ultra",
+            "multimodal_visual": "fast",
+            "pipeline_execution": "fast",
+            "deep_creative": "deep",
+            "complex_agent": "deep",
+        }.get(task_type, "fast"),
+        "confidence": "high",
+        "signals": [],
+    }
+
+
+def resolve_for_task(task_type, agents):
+    """Pilih agen+model lewat task_router.select_best_route.
+
+    Prioritas, kapabilitas keras, dan penyaringan kuota sepenuhnya milik
+    task_router; Agent Hub hanya menolak hasil yang bukan agen siap.
+    """
+    from engine import task_router as tr
+
+    task_type = str(task_type or "fast_chat")
+    if task_type not in tr.TASK_PRIORITIES:
+        task_type = "fast_chat"
+    ready_ids = {
+        str(a.get("id"))
+        for a in agents or []
+        if a.get("ready")
+        and str((a.get("quota") or {}).get("status") or "").lower() != "exhausted"
+    }
+    if not ready_ids:
+        return None
+    route = tr.select_best_route(
+        _profile_for_task(task_type),
+        _catalog_from_agents(agents),
+        _usage_from_agents(agents),
+    )
+    agent_id = str(route.get("provider") or "")
+    if not agent_id or agent_id not in ready_ids:
+        return None
+    return {
+        "agent": agent_id,
+        "agent_name": route.get("provider_label") or agent_id,
+        "model": str(route.get("model") or ""),
+        "model_label": route.get("model_label") or route.get("model") or "",
+        "kind": route.get("kind") or "direct",
+        "strong": task_type in STRONG_TASKS,
+        "fallback_chain": route.get("fallback_chain") or [],
     }
 
 

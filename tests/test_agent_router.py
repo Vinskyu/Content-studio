@@ -97,6 +97,31 @@ class AgentRouterTest(unittest.TestCase):
         self.assertFalse(cheap["strong"])
         self.assertEqual(cheap["model"], "groq-live-cepat")
 
+    # ── Delegasi router & kuota (1) ───────────────────────────────────────
+
+    def test_resolve_for_task_delegates_to_task_router(self):
+        agents = agent_hub.build_agents(CATALOG, {"providers": {}})
+        profile = task_router.classify_task("riset ide viral dan hook yang kuat")
+        route = task_router.select_best_route(profile, CATALOG)
+        result = agent_hub.resolve_for_task("deep_creative", agents)
+        self.assertEqual(result["agent"], route["provider"])
+        self.assertEqual(result["model"], route["model"])
+        self.assertEqual(result["agent_name"], route["provider_label"])
+
+    def test_resolve_for_task_skips_exhausted_agent(self):
+        usage = {"providers": {"gemini": {"status": "exhausted"}}}
+        agents = agent_hub.build_agents(CATALOG, usage)
+        result = agent_hub.resolve_for_task("deep_creative", agents)
+        self.assertIsNotNone(result)
+        self.assertNotEqual(result["agent"], "gemini")
+        self.assertIn(result["agent"], ("groq", "openrouter"))
+
+    def test_resolve_for_task_returns_none_without_ready_agent(self):
+        self.assertIsNone(agent_hub.resolve_for_task("deep_creative", []))
+        mati = [{"id": "groq", "name": "Groq", "ready": False, "configured": False,
+                 "models": [], "quota": {"status": "unconfigured"}}]
+        self.assertIsNone(agent_hub.resolve_for_task("fast_chat", mati))
+
     # ── Brief oleh LLM (I1) ──────────────────────────────────────────────
 
     def test_brief_uses_strong_agent_and_provider_reported_model(self):
