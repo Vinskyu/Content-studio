@@ -125,6 +125,18 @@ def write_project_json(ws_name: str, data: Dict[str, Any]) -> bool:
     data["updated_at"] = datetime.now().isoformat()
     return write_json_file(pj_path, data)
 
+def resolve_scene_index(project: str, index: Optional[int] = None, scene_id: Optional[str] = None) -> Optional[int]:
+    """Menerjemahkan id adegan dari endpoint menjadi index 0-based."""
+    if index is not None:
+        return int(index)
+    if not scene_id:
+        return None
+    pj = read_project_json(project)
+    for i, sc in enumerate(pj.get("scenes", [])):
+        if str(sc.get("id")) == str(scene_id):
+            return i
+    return None
+
 # ─── PROJECTS MANAGEMENT ──────────────────────────────────────────────────────
 
 def cmd_project_list() -> List[Dict[str, Any]]:
@@ -384,10 +396,13 @@ def cmd_scene_set_visual(project: str, index: int, file_path: str) -> Dict[str, 
     emit_ui_sync("project", clean_p)
     return {"status": "ok", "scene_index": index, "visual": file_path}
 
-def cmd_scene_set_prompt(project: str, index: int, prompt: str) -> Dict[str, Any]:
+def cmd_scene_set_prompt(project: str, index: Optional[int], prompt: str, scene_id: Optional[str] = None) -> Dict[str, Any]:
     clean_p = os.path.basename(project.strip())
     pj = read_project_json(clean_p)
     scenes = pj.get("scenes", [])
+    index = resolve_scene_index(clean_p, index, scene_id)
+    if index is None:
+        return {"status": "error", "message": "Index atau id adegan wajib disertakan"}
     if index < 0 or index >= len(scenes):
         return {"status": "error", "message": f"Index adegan {index} di luar batas"}
 
@@ -558,13 +573,16 @@ def cmd_media_assign(project: str, scene_idx: int, url: str, start: Optional[str
 
 # ─── EXPORT & PUBLISH KIT ─────────────────────────────────────────────────────
 
-def cmd_render_start(project: str, safe_zone: bool = True) -> Dict[str, Any]:
+def cmd_render_start(project: str, safe_zone: bool = True, ratio: Optional[str] = None) -> Dict[str, Any]:
     clean_p = os.path.basename(project.strip())
     emit_step(f"Memulai proses render video proyek '{clean_p}'...")
     pj_ratio = read_project_json(clean_p)
+    if ratio:
+        pj_ratio["aspect_ratio"] = ratio
+        write_project_json(clean_p, pj_ratio)
     res = call_bridge("POST", f"/render/{clean_p}", {
         "safe_zone": safe_zone,
-        "aspect_ratio": pj_ratio.get("aspect_ratio", "9:16"),
+        "aspect_ratio": ratio or pj_ratio.get("aspect_ratio", "9:16"),
         "resolution": pj_ratio.get("resolution"),
         "long_form": pj_ratio.get("format_scale") == "long",
     })
@@ -769,18 +787,26 @@ def cmd_resolve_assets(project: str, force: bool = False, scene: Optional[int] =
 
 def cmd_generate_media(
     project: str,
-    prompt: str,
+    prompt: Optional[str],
     scene: Optional[int] = None,
     seed: Optional[int] = None,
     aspect_ratio: Optional[str] = None,
     out_path: Optional[str] = None,
+    scene_id: Optional[str] = None,
+    write_visual: bool = False,
 ) -> Dict[str, Any]:
     """Panggil langsung generate_worker sesuai rasio proyek."""
     from engine.reference_dna import load_reference_dna
     from engine.assets.generate_worker import generate_image
 
     clean_p = os.path.basename(project.strip())
+    scene = resolve_scene_index(clean_p, scene, scene_id)
     dna = load_reference_dna(clean_p)
+    if not prompt and scene is not None:
+        scene_obj = (read_project_json(clean_p).get("scenes") or [])[scene]
+        prompt = str(scene_obj.get("prompt") or scene_obj.get("narration") or "").strip()
+    if not prompt:
+        return {"status": "error", "message": "Prompt atau adegan target wajib disertakan"}
     emit_step(f"Menyiapkan generate media untuk '{clean_p}'...")
     if not out_path:
         target_name = f"gen_scene_{scene + 1:02d}.png" if scene is not None else f"gen_{datetime.now().strftime('%H%M%S')}.png"
@@ -791,6 +817,13 @@ def cmd_generate_media(
         seed=seed, project=clean_p, scene_index=scene or 0,
     )
     if res.get("status") == "ok":
+        if write_visual and scene is not None and res.get("file"):
+            pj = read_project_json(clean_p)
+            scenes = pj.get("scenes", [])
+            if 0 <= scene < len(scenes):
+                rel = os.path.relpath(str(res["file"]), get_workspace_dir(clean_p))
+                scenes[scene]["visual"] = rel.replace(os.sep, "/")
+                write_project_json(clean_p, pj)
         emit_ui_sync("project", clean_p)
     return res
 
@@ -925,7 +958,8 @@ def main():
     p_scvis.add_argument("--file", required=True)
     p_scpmt = p_scene_sub.add_parser("set-prompt")
     p_scpmt.add_argument("--project", required=True)
-    p_scpmt.add_argument("--index", type=int, required=True)
+    p_scpmt.add_argument("--index", type=int, default=None)
+    p_scpmt.add_argument("--id", default=None)
     p_scpmt.add_argument("--prompt", required=True)
 
     # ── VOICE & AUDIO ──
@@ -962,6 +996,7 @@ def main():
     p_rstart = p_ren_sub.add_parser("start")
     p_rstart.add_argument("--project", required=True)
     p_rstart.add_argument("--safe-zone", action="store_true", default=True)
+    p_rstart.add_argument("--ratio", default=None, choices=["16:9", "9:16", "1:1", "4:5"])
 
     p_pub = subparsers.add_parser("publish", help="Publish Kit Metadata")
     p_pub_sub = p_pub.add_subparsers(dest="action")
@@ -997,8 +1032,10 @@ def main():
 
     p_gen = subparsers.add_parser("generate-media", help="Generate media AI sesuai rasio proyek")
     p_gen.add_argument("--project", required=True)
-    p_gen.add_argument("--prompt", required=True)
+    p_gen.add_argument("--prompt", default=None)
     p_gen.add_argument("--scene", type=int, default=None)
+    p_gen.add_argument("--scene-id", dest="scene_id", default=None)
+    p_gen.add_argument("--write-visual", dest="write_visual", action="store_true")
     p_gen.add_argument("--seed", type=int, default=None)
     p_gen.add_argument("--aspect-ratio", default=None, choices=["16:9", "9:16", "1:1", "4:5"])
     p_gen.add_argument("--out", default=None)
@@ -1088,7 +1125,7 @@ def main():
         elif args.action == "set-visual":
             print(json.dumps(cmd_scene_set_visual(args.project, args.index, args.file), indent=2))
         elif args.action == "set-prompt":
-            print(json.dumps(cmd_scene_set_prompt(args.project, args.index, args.prompt), indent=2))
+            print(json.dumps(cmd_scene_set_prompt(args.project, args.index, args.prompt, args.id), indent=2))
 
     elif args.subcommand == "voice":
         if args.action == "generate":
@@ -1106,7 +1143,7 @@ def main():
 
     elif args.subcommand == "render":
         if args.action == "start":
-            print(json.dumps(cmd_render_start(args.project, args.safe_zone), indent=2))
+            print(json.dumps(cmd_render_start(args.project, args.safe_zone, args.ratio), indent=2))
 
     elif args.subcommand == "publish":
         if args.action == "set":
@@ -1129,6 +1166,7 @@ def main():
     elif args.subcommand == "generate-media":
         print(json.dumps(cmd_generate_media(
             args.project, args.prompt, args.scene, args.seed, args.aspect_ratio, args.out,
+            args.scene_id, args.write_visual,
         ), indent=2, ensure_ascii=False))
 
     elif args.subcommand == "render-graphic":

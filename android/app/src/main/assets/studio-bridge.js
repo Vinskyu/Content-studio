@@ -2894,6 +2894,10 @@ function runStudioPython(args, timeoutMs = 60000) {
   });
 }
 
+function runCliAction(args, timeoutMs = 120000) {
+  return runStudioPython(['engine/studio_cli.py', ...args], timeoutMs);
+}
+
 function buildHubCatalog() {
   return runStudioPython(['engine/provider_config.py', 'models', '--full'], 45000)
     .then((catalog) => runStudioPython(['engine/usage_tracker.py', 'status'], 45000)
@@ -3930,6 +3934,93 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ── Script & Scene Actions (V3.9): setiap endpoint hanya memanggil studio_cli.py ──
+  const wsScriptMatch = pathname.match(/^\/workspaces\/([^\/]+)\/script$/);
+  if (req.method === 'PUT' && wsScriptMatch) {
+    const cleanName = path.basename(decodeURIComponent(wsScriptMatch[1]));
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const text = String(body.text || '');
+    if (!text.trim()) {
+      return sendJson(res, 400, { status: 'error', error: 'Naskah tidak boleh kosong' });
+    }
+    try {
+      const result = await runCliAction(['script', 'set', '--project', cleanName, '--text', text], 60000);
+      return sendJson(res, result.status === 'ok' ? 200 : 400, result);
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal menyimpan naskah' });
+    }
+  }
+
+  const wsSplitMatch = pathname.match(/^\/workspaces\/([^\/]+)\/script\/split-scenes$/);
+  if (req.method === 'POST' && wsSplitMatch) {
+    const cleanName = path.basename(decodeURIComponent(wsSplitMatch[1]));
+    try {
+      const result = await runCliAction(['script', 'split-scenes', '--project', cleanName], 120000);
+      return sendJson(res, result.status === 'ok' ? 200 : 400, result);
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal memecah scene' });
+    }
+  }
+
+  const wsRegenMatch = pathname.match(/^\/workspaces\/([^\/]+)\/scenes\/([^\/]+)\/regenerate$/);
+  if (req.method === 'POST' && wsRegenMatch) {
+    const cleanName = path.basename(decodeURIComponent(wsRegenMatch[1]));
+    const sceneId = decodeURIComponent(wsRegenMatch[2]);
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const prompt = String(body.prompt || '').trim();
+    try {
+      if (prompt) {
+        const promptResult = await runCliAction(
+          ['scene', 'set-prompt', '--project', cleanName, '--id', sceneId, '--prompt', prompt],
+          60000,
+        );
+        if (promptResult.status === 'error') {
+          return sendJson(res, 400, promptResult);
+        }
+      }
+      const generated = await runCliAction(
+        ['generate-media', '--project', cleanName, '--scene-id', sceneId, '--write-visual'],
+        180000,
+      );
+      if (generated.status === 'error') {
+        return sendJson(res, 400, {
+          status: 'error',
+          error: generated.message || 'Regenerate scene gagal',
+          detail: generated,
+        });
+      }
+      return sendJson(res, 200, {
+        status: 'ok',
+        project: cleanName,
+        scene_id: sceneId,
+        prompt: prompt || undefined,
+        generate: generated,
+      });
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Regenerate scene gagal' });
+    }
+  }
+
+  const wsResolveMatch = pathname.match(/^\/workspaces\/([^\/]+)\/assets\/resolve$/);
+  if (req.method === 'POST' && wsResolveMatch) {
+    const cleanName = path.basename(decodeURIComponent(wsResolveMatch[1]));
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const args = ['resolve-assets', '--project', cleanName];
+    if (body.force === true) args.push('--force');
+    if (body.scene !== undefined && body.scene !== null && String(body.scene).trim() !== '') {
+      args.push('--scene', String(body.scene));
+    }
+    try {
+      const result = await runCliAction(args, 300000);
+      return sendJson(res, result.status === 'error' ? 400 : 200, result);
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Resolusi aset gagal' });
+    }
+  }
+
   const wsFilesMatch = pathname.match(/^\/workspaces\/([^\/]+)\/files$/);
   if (req.method === 'GET' && wsFilesMatch) {
     const wsName = decodeURIComponent(wsFilesMatch[1]);
@@ -3978,6 +4069,12 @@ const server = http.createServer(async (req, res) => {
 
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}
+    const requestedRatio = String((body && (body.ratio || body.aspect_ratio)) || '').trim();
+    if (requestedRatio) {
+      body.aspect_ratio = requestedRatio;
+      proj.aspect_ratio = requestedRatio;
+      try { writeWorkspaceProject(cleanName, proj); } catch (_) {}
+    }
 
     const job = {
       id: `render_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
