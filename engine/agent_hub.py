@@ -89,7 +89,8 @@ def build_agents(catalog, usage=None):
                 "capabilities": m.get("capabilities") or {},
             })
         configured = bool(provider.get("configured"))
-        ready = bool(configured and (models or pid == "antigravity"))
+        # Provider CLI (antigravity) tetap siap walau katalog model kosong.
+        ready = bool(configured and (models or provider.get("kind") == "cli"))
         quota = _quota_for(usage, pid)
         agents.append({
             "id": pid,
@@ -117,23 +118,6 @@ def auto_mode():
         "quota": {"status": "ok", "remaining": None, "label": ""},
         "official": True,
     }
-
-
-def pick_model(models, prefer_strong=True):
-    """Pilih model dari daftar terverifikasi: kuat (reasoning/multimodal) atau cepat."""
-    if not models:
-        return None
-    if prefer_strong:
-        for m in models:
-            caps = m.get("capabilities") or {}
-            if caps.get("reasoning") or caps.get("multimodal"):
-                return m
-        return models[0]
-    ordered = sorted(
-        models,
-        key=lambda m: 0 if str((m.get("capabilities") or {}).get("speed")) == "ultra" else 1,
-    )
-    return ordered[0]
 
 
 def resolve_for_task(task_type, agents):
@@ -172,8 +156,9 @@ def reported_model(result):
     """Nama model yang DILAPORKAN provider, bukan yang diminta pengguna."""
     if not isinstance(result, dict):
         return ""
-    meta = result.get("meta") or {}
-    return str(result.get("model") or meta.get("model") or "").strip()
+    meta = result.get("meta")
+    meta_model = meta.get("model") if isinstance(meta, dict) else ""
+    return str(result.get("model") or meta_model or "").strip()
 
 
 def load_selection(project_dir):
@@ -184,6 +169,8 @@ def load_selection(project_dir):
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:
+        return {"agent": "auto", "model": ""}
+    if not isinstance(data, dict):
         return {"agent": "auto", "model": ""}
     selection = data.get("agent_selection") or {}
     return {
@@ -268,7 +255,8 @@ def test_model(provider, model=""):
 
 
 def main(argv=None):
-    argv = argv or sys.argv[1:]
+    if argv is None:
+        argv = sys.argv[1:]
     if argv and argv[0] == "agents":
         print(json.dumps(catalog_payload(), ensure_ascii=False))
         return 0
