@@ -228,6 +228,23 @@ class ProjectsHttpTest(unittest.TestCase):
         status, other = self.request("GET", f"/api/projects/{second['project_id']}/agent")
         self.assertEqual(other["selection"]["agent"], "auto")
 
+    def test_agent_selection_written_atomically_without_losing_fields(self):
+        created = self.create_project("Agen Atomik", niche="atomik")
+        project_id = created["project_id"]
+        status, saved = self.request("POST", f"/api/projects/{project_id}/agent", {
+            "agent": "gemini", "model": "model-atomik",
+        })
+        self.assertEqual(status, 200, saved)
+        project_dir = os.path.join(self.studio, "workspaces", project_id)
+        with open(os.path.join(project_dir, "project.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+        self.assertEqual(data["agent_selection"], {"agent": "gemini", "model": "model-atomik"})
+        # Field lain tetap utuh: satu jalur baca-ubah-tulis, bukan timpa total.
+        self.assertEqual(data["niche"], "atomik")
+        self.assertEqual(data["rules"], "Selalu pakai hook 3 detik")
+        leftovers = [n for n in os.listdir(project_dir) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
     def test_agents_endpoint_lists_only_official_agents(self):
         status, payload = self.request("GET", "/api/agents")
         self.assertEqual(status, 200)

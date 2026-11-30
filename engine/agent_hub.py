@@ -388,42 +388,6 @@ def reported_model(result):
     return str(result.get("model") or meta_model or "").strip()
 
 
-def load_selection(project_dir):
-    path = os.path.join(project_dir, "project.json")
-    if not os.path.exists(path):
-        return {"agent": "auto", "model": ""}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        return {"agent": "auto", "model": ""}
-    if not isinstance(data, dict):
-        return {"agent": "auto", "model": ""}
-    selection = data.get("agent_selection") or {}
-    return {
-        "agent": str(selection.get("agent") or "auto"),
-        "model": str(selection.get("model") or ""),
-    }
-
-
-def save_selection(project_dir, agent, model=""):
-    path = os.path.join(project_dir, "project.json")
-    data = {}
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            data = {}
-    data["agent_selection"] = {
-        "agent": str(agent or "auto").lower(),
-        "model": str(model or ""),
-    }
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    return data["agent_selection"]
-
-
 def catalog_payload():
     from engine import provider_config as pc
     from engine import usage_tracker as ut

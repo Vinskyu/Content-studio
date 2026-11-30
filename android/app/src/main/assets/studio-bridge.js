@@ -1229,6 +1229,35 @@ function readWorkspaceRaw(wsName) {
   return { name: clean, path: wsPath, project };
 }
 
+/** Tulis project.json secara atomik: file sementara di folder sama lalu rename. */
+function writeProjectJsonAtomic(wsPath, projectData) {
+  const projPath = path.join(wsPath, 'project.json');
+  const tmpPath = `${projPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(projectData, null, 2));
+    fs.renameSync(tmpPath, projPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch (_) {}
+    throw err;
+  }
+}
+
+/**
+ * Satu-satunya jalur tulis pilihan agen per proyek (endpoint
+ * /api/projects/:id/agent). Baca-ubah-tulis atomik agar field lain utuh.
+ */
+function saveAgentSelection(projectName, selection) {
+  const raw = readWorkspaceRaw(projectName);
+  if (!raw) return null;
+  const next = {
+    ...raw.project,
+    agent_selection: selection,
+    updated_at: new Date().toISOString(),
+  };
+  writeProjectJsonAtomic(raw.path, next);
+  return next.agent_selection;
+}
+
 function projectProgress(project) {
   const p = project || {};
   const doneFlags = {
@@ -1328,6 +1357,8 @@ function ensureProjectRecord(projectName, opts = {}) {
   return { name: clean, path: wsPath, project: merged };
 }
 
+// Pilihan agen hanya ditulis lewat saveAgentSelection(); createBranch hanya
+// mewarisi nilai saat cabang dibuat, bukan jalur tulis kedua.
 function createBranch(projectName, branchName, opts = {}) {
   const parentRaw = readWorkspaceRaw(projectName);
   if (!parentRaw) throw new Error(`Proyek "${projectName}" tidak ditemukan`);
@@ -4814,17 +4845,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST') {
       let body = {};
       try { body = await readJsonBody(req); } catch (_) {}
-      const raw = readWorkspaceRaw(projectName);
-      if (!raw) return sendJson(res, 404, { status: 'error', error: 'Proyek tidak ditemukan' });
       const selection = {
         agent: String(body.agent || 'auto').toLowerCase(),
         model: String(body.model || ''),
       };
-      raw.project.agent_selection = selection;
-      raw.project.updated_at = new Date().toISOString();
       try {
-        fs.writeFileSync(path.join(raw.path, 'project.json'), JSON.stringify(raw.project, null, 2));
-        return sendJson(res, 200, { status: 'ok', project_id: projectName, selection });
+        const saved = saveAgentSelection(projectName, selection);
+        if (!saved) return sendJson(res, 404, { status: 'error', error: 'Proyek tidak ditemukan' });
+        return sendJson(res, 200, { status: 'ok', project_id: projectName, selection: saved });
       } catch (e) {
         return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal menyimpan pilihan agen' });
       }
