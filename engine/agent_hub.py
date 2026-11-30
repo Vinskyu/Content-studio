@@ -24,13 +24,8 @@ if _ROOT_DIR not in sys.path:
 import json
 import re
 
-AGENT_LABELS = {
-    "antigravity": "Antigravity",
-    "groq": "Groq",
-    "gemini": "Gemini",
-    "openrouter": "OpenRouter",
-}
-# Urutan tampil di sheet [Agent · Model]. Hanya provider resmi.
+# Urutan tampil di sheet [Agent · Model]. Hanya provider resmi; label diambil
+# dari katalog provider, bukan dari tabel hardcode di sini.
 AGENT_ORDER = ["antigravity", "groq", "gemini", "openrouter"]
 
 # Tugas yang selalu memakai model kuat vs pekerjaan mekanis yang memakai model
@@ -63,10 +58,11 @@ def _providers(catalog):
 
 
 def _quota_for(usage, provider):
+    """Baris kuota mentah dari usage_tracker; {} bila tidak dilaporkan."""
     providers = (usage or {}).get("providers") or {}
     row = providers.get(provider)
     if not isinstance(row, dict):
-        return {"status": "ok", "percent": 0}
+        return {}
     return row
 
 
@@ -95,6 +91,7 @@ def build_agents(catalog, usage=None):
     agents = []
     for pid in AGENT_ORDER:
         provider = providers.get(pid) or {}
+        label = str(provider.get("label") or pid)
         models = []
         for m in provider.get("models") or []:
             mid = str(m.get("id") or "").strip()
@@ -106,19 +103,26 @@ def build_agents(catalog, usage=None):
                 "capabilities": m.get("capabilities") or {},
             })
         configured = bool(provider.get("configured"))
-        # Provider CLI (antigravity) tetap siap walau katalog model kosong.
-        ready = bool(configured and (models or provider.get("kind") == "cli"))
-        quota = _quota_for(usage, pid)
+        kind = str(provider.get("kind") or "")
+        # Provider tanpa konfigurasi tidak punya kuota nyata: jangan tampilkan
+        # angka dasar dari usage_tracker sebagai sisa kuota.
+        quota = _quota_for(usage, pid) if configured else {}
+        exhausted = str(quota.get("status") or "").lower() == "exhausted"
+        # Provider CLI (antigravity) tetap siap walau katalog model kosong,
+        # tetapi kuota habis selalu membuat agen tidak siap.
+        ready = bool(configured and (models or kind == "cli") and not exhausted)
         agents.append({
             "id": pid,
-            "name": AGENT_LABELS.get(pid, pid),
+            "name": label,
+            "label": label,
+            "kind": kind,
             "ready": ready,
             "configured": configured,
             "models": models,
             "quota": {
-                "status": quota.get("status") or "ok",
-                "remaining": _quota_remaining(quota),
-                "label": quota.get("label") or "",
+                "status": str(quota.get("status") or ("ok" if configured else "unconfigured")),
+                "remaining": _quota_remaining(quota) if configured else None,
+                "label": str(quota.get("label") or ""),
             },
             "official": True,
         })
