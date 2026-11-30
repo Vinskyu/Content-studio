@@ -414,6 +414,11 @@ def sanitized_settings(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
 # ── Live Connection Verification & Model Fetching (V3.8) ────────────────────
 
+def _open(req: "urllib.request.Request", timeout: float = 15.0):
+    """Seam jaringan: tes unit mengganti fungsi ini agar tidak ada panggilan live."""
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def verify_and_fetch_models(provider: str, api_key: str = "",
                             base_url: Optional[str] = None,
                             model_id: Optional[str] = None) -> Dict[str, Any]:
@@ -445,7 +450,7 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
         if provider == "gemini":
             url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
             req = urllib.request.Request(url, headers={"User-Agent": "ContentStudio/3.8"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with _open(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             raw_models = data.get("models") or []
             for m in raw_models:
@@ -468,7 +473,7 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                     "User-Agent": "ContentStudio/3.8"
                 }
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with _open(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             raw_models = data.get("data") or []
             discard = ("whisper", "tts", "guard", "safeguard", "audio", "distil")
@@ -489,14 +494,14 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                     "User-Agent": "ContentStudio/3.8"
                 }
             )
-            with urllib.request.urlopen(auth_req, timeout=15) as resp:
+            with _open(auth_req, timeout=15) as resp:
                 if resp.status != 200:
                     raise Exception(f"Autentikasi OpenRouter gagal (HTTP {resp.status})")
 
             # 2. Ambil daftar model free
             models_url = "https://openrouter.ai/api/v1/models"
             m_req = urllib.request.Request(models_url, headers={"User-Agent": "ContentStudio/3.8"})
-            with urllib.request.urlopen(m_req, timeout=15) as resp:
+            with _open(m_req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             raw_models = data.get("data") or []
             for m in raw_models:
@@ -514,23 +519,36 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
             m_id = (model_id or (cfg.get("custom") or {}).get("model_id") or "").strip()
             if not b_url:
                 raise Exception("Base URL custom kosong")
-            if not m_id:
-                raise Exception("Model ID custom kosong")
-            # Tes koneksi HTTP ringan
+            # Tes koneksi HTTP ringan + daftar model dari endpoint /models
             test_url = f"{b_url}/models"
             headers = {"User-Agent": "ContentStudio/3.8"}
             if key:
                 headers["Authorization"] = f"Bearer {key}"
             req = urllib.request.Request(test_url, headers=headers)
+            listed_ids: List[str] = []
             try:
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    pass
+                with _open(req, timeout=15) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                listed = json.loads(raw or "{}")
+                for item in (listed.get("data") or listed.get("models") or []):
+                    if isinstance(item, dict):
+                        listed_ids.append(str(item.get("id") or item.get("name") or "").strip())
+                    elif isinstance(item, str):
+                        listed_ids.append(item.strip())
             except urllib.error.HTTPError as he:
-                # Bila 404 (beberapa provider tidak sediakan /models), coba options/head
+                # Bila 404 (beberapa provider tidak sediakan /models), pakai model_id manual.
                 if he.code not in (200, 404, 405):
                     raise Exception(f"HTTP Error {he.code}: {he.reason}")
+            except Exception:
+                # Endpoint /models tidak wajib ada pada provider kompatibel-OpenAI.
+                listed_ids = []
             caps = _caps(multimodal=bool((cfg.get("custom") or {}).get("multimodal")), tools=True, reasoning=False, speed="fast")
-            models.append(_model(m_id, m_id, caps, 128000))
+            # ID dari endpoint /models yang disimpan, bukan nama tampilan.
+            ordered_ids = ([m_id] if m_id else []) + [i for i in listed_ids if i and i != m_id]
+            if not ordered_ids:
+                raise Exception("Tidak ada model custom yang ditemukan")
+            for item_id in ordered_ids[:60]:
+                models.append(_model(item_id, item_id, caps, 128000))
 
         if not models:
             raise Exception("Tidak ada model aktif yang ditemukan untuk akun ini")
@@ -566,6 +584,39 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
             err_msg = "Koneksi time out saat memverifikasi API"
         return {"ok": False, "error": err_msg}
 
+def verify_all_configured(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Tes live setiap provider yang kuncinya terisi; simpan verified_models.
+
+    Provider tanpa kunci dilewati (bukan digagalkan) supaya kunci yang belum
+    diisi tidak menghalangi provider lain. Hanya dipanggil manual/tes live.
+    """
+    cfg = config or load_config()
+    results: Dict[str, Any] = {}
+    for pid in PROVIDER_IDS:
+        if pid == "custom":
+            has_credentials = bool(resolve_base_url(pid, cfg))
+        elif pid in CLI_PROVIDERS:
+            has_credentials = True
+        else:
+            has_credentials = bool(resolve_key(pid, cfg))
+        if not has_credentials:
+            results[pid] = {"ok": False, "skipped": True, "reason": "kunci belum diisi"}
+            continue
+        res = verify_and_fetch_models(pid)
+        results[pid] = {
+            "ok": bool(res.get("ok")),
+            "count": res.get("count", 0),
+            "error": res.get("error", ""),
+        }
+    verified = load_config().get("verified_models") or {}
+    return {
+        "ok": any(r.get("ok") for r in results.values()),
+        "providers": results,
+        "verified_models": {p: [m.get("id") for m in (verified.get(p) or []) if isinstance(m, dict)]
+                            for p in PROVIDER_IDS},
+    }
+
+
 def cli_main(argv: Optional[List[str]] = None) -> int:
     import argparse
     import sys
@@ -588,6 +639,7 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     p_test.add_argument("--key", default="")
     p_test.add_argument("--base-url", default=None)
     p_test.add_argument("--model-id", default=None)
+    sub.add_parser("verify-all", help="Tes live semua provider berkunci & simpan ID model")
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
@@ -609,6 +661,10 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
             return 1
         print(json.dumps({"status": "ok", **apply_settings(payload)}, ensure_ascii=False))
         return 0
+    if args.cmd == "verify-all":
+        res = verify_all_configured()
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
     if args.cmd == "test-provider":
         res = verify_and_fetch_models(args.provider, args.key, args.base_url, args.model_id)
         print(json.dumps(res, ensure_ascii=False))

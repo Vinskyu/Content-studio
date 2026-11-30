@@ -5350,6 +5350,16 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Tes live manual: verifikasi semua provider yang kuncinya terisi.
+  if (req.method === 'POST' && pathname === '/api/models/verify') {
+    try {
+      const result = await runStudioPython(['engine/provider_config.py', 'verify-all'], 120000);
+      return sendJson(res, 200, result);
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Verifikasi model gagal' });
+    }
+  }
+
   if (req.method === 'POST' && pathname === '/api/models/refresh') {
     try {
       const result = await runStudioPython(['engine/usage_tracker.py', 'refresh'], 90000);
