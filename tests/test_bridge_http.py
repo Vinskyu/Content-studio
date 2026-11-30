@@ -97,6 +97,7 @@ class BridgeHttpTest(unittest.TestCase):
             "PORT": str(cls.port),
             "PREFIX": "/usr",
             "NO_COLOR": "1",
+            "CONTENTSTUDIO_IMAGE_OFFLINE": "1",
         })
         cls.proc = subprocess.Popen(
             [cls.node, BRIDGE],
@@ -196,21 +197,38 @@ class BridgeHttpTest(unittest.TestCase):
                 self.assertEqual(status, 404)
                 self.assertEqual(payload.get("status"), "error")
 
-    # ── galat kunci API ───────────────────────────────────────────────────
+    # ── kunci tidak menghalangi jalur tanpa kunci (I3) ────────────────────
 
-    def test_regenerate_without_key_returns_missing_api_key(self):
+    def test_regenerate_without_key_uses_keyless_worker(self):
         status, payload = self.request(
             "POST", f"/workspaces/{WORKSPACE}/scenes/scene_1/regenerate", {"prompt": "coba"}
         )
-        self.assertEqual(status, 400)
-        self.assertEqual(payload.get("code"), "missing_api_key")
-        self.assertEqual(payload.get("provider"), "gemini")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload.get("status"), "ok")
+        # Worker generate tanpa kunci (Pollinations/offline seam) tetap dipakai.
+        self.assertEqual(payload["generate"].get("provider"), "offline")
 
-    def test_resolve_without_key_returns_missing_api_key(self):
-        status, payload = self.request("POST", f"/workspaces/{WORKSPACE}/assets/resolve", {})
+    def test_resolve_without_key_is_not_blocked_by_precheck(self):
+        created = self.request("POST", "/api/projects", {"name": "Tanpa Kunci", "niche": "uji"})
+        self.assertEqual(created[0], 200, created[1])
+        workspace = created[1]["workspace"]
+        status, payload = self.request("POST", f"/workspaces/{workspace}/assets/resolve", {})
         self.assertEqual(status, 400)
-        self.assertEqual(payload.get("code"), "missing_api_key")
-        self.assertIn(payload.get("provider"), ("pexels", "gemini", "openai"))
+        self.assertNotEqual(payload.get("code"), "missing_api_key")
+        self.assertIn("scene", payload.get("error", "").lower())
+
+    # ── Brief otomatis saat tidak ada agen siap (I1) ──────────────────────
+
+    def test_idea_brief_falls_back_to_automatic_draft(self):
+        status, payload = self.request(
+            "POST", "/api/ideas/brief", {"idea": "Tips memilih kopi untuk pemula", "niche": "kopi"}
+        )
+        self.assertEqual(status, 200, payload)
+        brief = payload["brief"]
+        self.assertTrue(payload.get("automatic"), payload)
+        self.assertTrue(brief.get("automatic"))
+        self.assertEqual(brief.get("note"), "Draf otomatis")
+        self.assertEqual(len(brief["points"]), 3)
 
 
 if __name__ == "__main__":

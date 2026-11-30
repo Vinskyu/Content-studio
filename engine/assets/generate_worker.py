@@ -42,6 +42,11 @@ POLLINATIONS_ENDPOINT = "https://image.pollinations.ai/prompt/"
 DEFAULT_TIMEOUT = 90
 MAX_RETRIES = 3
 
+# Seam offline resmi untuk tes: tidak ada panggilan jaringan saat diaktifkan.
+OFFLINE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
 GERBANG_KUALITAS = (
     "clean composition, sharp focus, high detail, professional lighting, "
     "no text artifacts, no watermark, no logo"
@@ -262,6 +267,22 @@ def generate_image(
         except Exception:
             pass
     scene_seed = base_seed if strict else (base_seed + int(scene_index or 0) * 7) % 1_000_000
+
+    if str(os.environ.get("CONTENTSTUDIO_IMAGE_OFFLINE") or "") == "1":
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+        with open(out_path, "wb") as handle:
+            handle.write(OFFLINE_PNG)
+        return {
+            "status": "ok",
+            "file": out_path,
+            "provider": "offline",
+            "seed": scene_seed,
+            "aspect_ratio": ratio,
+            "width": width,
+            "height": height,
+            "kind": "image",
+            "prompt": prompt,
+        }
 
     full_prompt = build_prompt(prompt, dna, shorten=shorten, negative_prompt=negative_prompt)
 

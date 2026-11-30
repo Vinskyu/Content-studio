@@ -3217,6 +3217,17 @@ function sendMissingKey(res, provider) {
   });
 }
 
+async function missingWorkerKeys() {
+  const configured = await providerConfiguredMap();
+  const media = getMediaConfig() || {};
+  const missing = [];
+  if (!configured.gemini) missing.push('gemini');
+  if (!configured.openai) missing.push('openai');
+  if (!media.pexelsConfigured) missing.push('pexels');
+  if (!media.pixabayConfigured) missing.push('pixabay');
+  return missing;
+}
+
 function cliMissingKeyProvider(result) {
   const text = `${(result && (result.message || result.error)) || ''}`;
   if (!/api[_ ]?key|kunci/i.test(text)) return null;
@@ -4950,10 +4961,8 @@ const server = http.createServer(async (req, res) => {
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}
     const prompt = String(body.prompt || '').trim();
-    const configured = await providerConfiguredMap();
-    if (!anyProviderConfigured(configured, ['gemini', 'openai', 'custom'])) {
-      return sendMissingKey(res, 'gemini');
-    }
+    // Tanpa kunci pun masih ada jalur Pollinations & grafis lokal, jadi jangan
+    // blokir di precheck. Kunci yang kurang hanya dilaporkan bila akhirnya gagal.
     try {
       if (prompt) {
         const promptResult = await runCliAction(
@@ -4969,11 +4978,10 @@ const server = http.createServer(async (req, res) => {
         180000,
       );
       if (generated.status === 'error') {
-        const missingProvider = cliMissingKeyProvider(generated);
-        if (missingProvider) return sendMissingKey(res, missingProvider);
         return sendJson(res, 400, {
           status: 'error',
-          error: generated.message || 'Regenerate scene gagal',
+          error: String(generated.message || 'Regenerate scene gagal').slice(0, 300),
+          workers_missing: await missingWorkerKeys(),
           detail: generated,
         });
       }
@@ -4997,26 +5005,23 @@ const server = http.createServer(async (req, res) => {
     }
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}
-    const mediaConfig = getMediaConfig();
-    const hasMediaKey = Boolean(mediaConfig && (mediaConfig.pexelsConfigured || mediaConfig.pixabayConfigured));
-    if (!hasMediaKey) {
-      const configured = await providerConfiguredMap();
-      if (!anyProviderConfigured(configured, ['gemini', 'openai', 'custom'])) {
-        return sendMissingKey(res, 'pexels');
-      }
-    }
+    // Worker grafis lokal & aset lokal tetap tersedia tanpa kunci, jadi
+    // resolve-assets tidak diblokir oleh precheck kunci.
     const args = ['resolve-assets', '--project', cleanName];
     if (body.force === true) args.push('--force');
     if (body.scene !== undefined && body.scene !== null && String(body.scene).trim() !== '') {
       args.push('--scene', String(body.scene));
     }
     try {
-      const result = await runCliAction(args, 300000);
+      const result = await runCliAction(args, 240000);
       if (result.status === 'error') {
-        const missingProvider = cliMissingKeyProvider(result);
-        if (missingProvider) return sendMissingKey(res, missingProvider);
+        return sendJson(res, 400, {
+          ...result,
+          error: String(result.message || result.error || 'Resolusi aset gagal').slice(0, 300),
+          workers_missing: await missingWorkerKeys(),
+        });
       }
-      return sendJson(res, result.status === 'error' ? 400 : 200, result);
+      return sendJson(res, 200, result);
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message || 'Resolusi aset gagal' });
     }
