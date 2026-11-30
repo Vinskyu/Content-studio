@@ -42,6 +42,7 @@ import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioActionProgress
 import com.contentstudio.app.ui.theme.StudioEmptyState
 import com.contentstudio.app.ui.theme.StudioInlineMessage
+import com.contentstudio.app.ui.theme.StudioKeyError
 import com.contentstudio.app.ui.theme.StudioListRow
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSheet
@@ -58,6 +59,7 @@ private val DS = StudioDesignSystem
 fun AssetsScreen(
     workspace: String,
     onBack: () -> Unit,
+    onOpenApiKeys: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var assets by remember { mutableStateOf<List<StudioMediaFile>>(emptyList()) }
@@ -66,6 +68,7 @@ fun AssetsScreen(
     var assigning by remember { mutableStateOf<StudioMediaFile?>(null) }
     var resolving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var keyError by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
         scope.launch {
@@ -99,10 +102,16 @@ fun AssetsScreen(
                     onClick = {
                         resolving = true
                         error = null
+                        keyError = null
                         scope.launch {
                             val result = StudioActions.resolveAssets(workspace)
                             resolving = false
-                            if (result.isOk) reload() else error = StudioActions.errorOf(result)
+                            if (result.isOk) {
+                                reload()
+                            } else {
+                                keyError = StudioActions.missingKeyProvider(result)
+                                if (keyError == null) error = StudioActions.errorOf(result)
+                            }
                         }
                     },
                 )
@@ -111,6 +120,10 @@ fun AssetsScreen(
         StudioRowDivider()
         if (resolving) StudioActionProgress()
         if (error != null) StudioInlineMessage(text = error.orEmpty())
+        if (keyError != null) StudioKeyError(
+            provider = keyError.orEmpty(),
+            onOpenApiKeys = onOpenApiKeys,
+        )
 
         if (loaded && assets.isEmpty()) {
             StudioEmptyState(

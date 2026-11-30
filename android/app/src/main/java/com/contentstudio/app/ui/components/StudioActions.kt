@@ -14,6 +14,14 @@ object StudioActions {
             response.body.optString("message").ifBlank { "Aksi gagal" }
         }
 
+    /** Provider yang kuncinya kosong, atau null bila galat bukan soal kunci. */
+    fun missingKeyProvider(response: StudioApiResponse): String? =
+        if (response.body.optString("code") == "missing_api_key") {
+            response.body.optString("provider").ifBlank { null }
+        } else {
+            null
+        }
+
     suspend fun saveScript(workspace: String, text: String): StudioApiResponse =
         StudioApiClient.put(
             path = "/workspaces/$workspace/script",

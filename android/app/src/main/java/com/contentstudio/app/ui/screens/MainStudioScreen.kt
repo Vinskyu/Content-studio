@@ -176,11 +176,13 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 is StudioNavState.Scenes -> ScenesScreen(
                     workspace = state.name,
                     onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenApiKeys = { open(StudioNavState.ApiKeys) },
                 )
 
                 is StudioNavState.Assets -> AssetsScreen(
                     workspace = state.name,
                     onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenApiKeys = { open(StudioNavState.ApiKeys) },
                 )
 
                 is StudioNavState.Render -> RenderScreen(

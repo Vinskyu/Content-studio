@@ -2898,6 +2898,42 @@ function runCliAction(args, timeoutMs = 120000) {
   return runStudioPython(['engine/studio_cli.py', ...args], timeoutMs);
 }
 
+// ── Kunci provider (V3.9): galat kunci kosong punya kode sendiri ──
+
+function workspaceDirExists(name) {
+  return fs.existsSync(path.join(WORKSPACES_DIR, path.basename(name)));
+}
+
+async function providerConfiguredMap() {
+  try {
+    const settings = await runStudioPython(['engine/provider_config.py', 'settings'], 30000);
+    return (settings && settings.configured) || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function anyProviderConfigured(configured, candidates) {
+  return candidates.some((p) => Boolean(configured[p]));
+}
+
+function sendMissingKey(res, provider) {
+  return sendJson(res, 400, {
+    status: 'error',
+    code: 'missing_api_key',
+    provider,
+    error: `Kunci ${provider} belum diisi`,
+  });
+}
+
+function cliMissingKeyProvider(result) {
+  const text = `${(result && (result.message || result.error)) || ''}`;
+  if (!/api[_ ]?key|kunci/i.test(text)) return null;
+  if (/GEMINI_API_KEY/i.test(text)) return 'gemini';
+  if (/OPENAI_API_KEY/i.test(text)) return 'openai';
+  return 'gemini';
+}
+
 function buildHubCatalog() {
   return runStudioPython(['engine/provider_config.py', 'models', '--full'], 45000)
     .then((catalog) => runStudioPython(['engine/usage_tracker.py', 'status'], 45000)
@@ -3938,6 +3974,9 @@ const server = http.createServer(async (req, res) => {
   const wsScriptMatch = pathname.match(/^\/workspaces\/([^\/]+)\/script$/);
   if (req.method === 'PUT' && wsScriptMatch) {
     const cleanName = path.basename(decodeURIComponent(wsScriptMatch[1]));
+    if (!workspaceDirExists(cleanName)) {
+      return sendJson(res, 404, { status: 'error', error: `Workspace "${cleanName}" tidak ditemukan` });
+    }
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}
     const text = String(body.text || '');
@@ -3955,6 +3994,9 @@ const server = http.createServer(async (req, res) => {
   const wsSplitMatch = pathname.match(/^\/workspaces\/([^\/]+)\/script\/split-scenes$/);
   if (req.method === 'POST' && wsSplitMatch) {
     const cleanName = path.basename(decodeURIComponent(wsSplitMatch[1]));
+    if (!workspaceDirExists(cleanName)) {
+      return sendJson(res, 404, { status: 'error', error: `Workspace "${cleanName}" tidak ditemukan` });
+    }
     try {
       const result = await runCliAction(['script', 'split-scenes', '--project', cleanName], 120000);
       return sendJson(res, result.status === 'ok' ? 200 : 400, result);
@@ -3967,9 +4009,16 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && wsRegenMatch) {
     const cleanName = path.basename(decodeURIComponent(wsRegenMatch[1]));
     const sceneId = decodeURIComponent(wsRegenMatch[2]);
+    if (!workspaceDirExists(cleanName)) {
+      return sendJson(res, 404, { status: 'error', error: `Workspace "${cleanName}" tidak ditemukan` });
+    }
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}
     const prompt = String(body.prompt || '').trim();
+    const configured = await providerConfiguredMap();
+    if (!anyProviderConfigured(configured, ['gemini', 'openai', 'custom'])) {
+      return sendMissingKey(res, 'gemini');
+    }
     try {
       if (prompt) {
         const promptResult = await runCliAction(
@@ -3985,6 +4034,8 @@ const server = http.createServer(async (req, res) => {
         180000,
       );
       if (generated.status === 'error') {
+        const missingProvider = cliMissingKeyProvider(generated);
+        if (missingProvider) return sendMissingKey(res, missingProvider);
         return sendJson(res, 400, {
           status: 'error',
           error: generated.message || 'Regenerate scene gagal',
@@ -4006,8 +4057,19 @@ const server = http.createServer(async (req, res) => {
   const wsResolveMatch = pathname.match(/^\/workspaces\/([^\/]+)\/assets\/resolve$/);
   if (req.method === 'POST' && wsResolveMatch) {
     const cleanName = path.basename(decodeURIComponent(wsResolveMatch[1]));
+    if (!workspaceDirExists(cleanName)) {
+      return sendJson(res, 404, { status: 'error', error: `Workspace "${cleanName}" tidak ditemukan` });
+    }
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}
+    const mediaConfig = getMediaConfig();
+    const hasMediaKey = Boolean(mediaConfig && (mediaConfig.pexelsConfigured || mediaConfig.pixabayConfigured));
+    if (!hasMediaKey) {
+      const configured = await providerConfiguredMap();
+      if (!anyProviderConfigured(configured, ['gemini', 'openai', 'custom'])) {
+        return sendMissingKey(res, 'pexels');
+      }
+    }
     const args = ['resolve-assets', '--project', cleanName];
     if (body.force === true) args.push('--force');
     if (body.scene !== undefined && body.scene !== null && String(body.scene).trim() !== '') {
@@ -4015,6 +4077,10 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const result = await runCliAction(args, 300000);
+      if (result.status === 'error') {
+        const missingProvider = cliMissingKeyProvider(result);
+        if (missingProvider) return sendMissingKey(res, missingProvider);
+      }
       return sendJson(res, result.status === 'error' ? 400 : 200, result);
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message || 'Resolusi aset gagal' });

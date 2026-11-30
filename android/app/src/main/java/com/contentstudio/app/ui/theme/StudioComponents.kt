@@ -448,6 +448,31 @@ fun StudioInlineMessage(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** Galat kunci provider kosong: satu pesan pendek + satu aksi ke API Keys. */
+@Composable
+fun StudioKeyError(
+    provider: String,
+    onOpenApiKeys: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = provider.replaceFirstChar { it.uppercase() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = DS.Space16, vertical = DS.Space8),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Kunci $label belum diisi",
+            style = DS.TypeMeta,
+            color = DS.AccentDanger,
+            modifier = Modifier.weight(1f),
+        )
+        StudioTextAction(text = "API Keys", onClick = onOpenApiKeys)
+    }
+}
+
 // ── Sheet ────────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)

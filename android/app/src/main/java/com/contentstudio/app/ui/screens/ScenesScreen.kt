@@ -31,6 +31,7 @@ import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioActionProgress
 import com.contentstudio.app.ui.theme.StudioEmptyState
 import com.contentstudio.app.ui.theme.StudioInlineMessage
+import com.contentstudio.app.ui.theme.StudioKeyError
 import com.contentstudio.app.ui.theme.StudioPrimaryButton
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSheet
@@ -48,6 +49,7 @@ private val DS = StudioDesignSystem
 fun ScenesScreen(
     workspace: String,
     onBack: () -> Unit,
+    onOpenApiKeys: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var scenes by remember { mutableStateOf<List<StudioScene>>(emptyList()) }
@@ -130,6 +132,7 @@ fun ScenesScreen(
         var prompt by remember(scene.index) { mutableStateOf(scene.prompt) }
         var busy by remember(scene.index) { mutableStateOf(false) }
         var error by remember(scene.index) { mutableStateOf<String?>(null) }
+        var keyError by remember(scene.index) { mutableStateOf<String?>(null) }
         StudioSheet(onDismiss = { if (!busy) editing = null }) {
             StudioSheetTitle(
                 title = "Scene ${scene.index + 1}",
@@ -145,6 +148,10 @@ fun ScenesScreen(
             )
             if (busy) StudioActionProgress()
             if (error != null) StudioInlineMessage(text = error.orEmpty())
+            if (keyError != null) StudioKeyError(
+                provider = keyError.orEmpty(),
+                onOpenApiKeys = onOpenApiKeys,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(DS.Space8),
@@ -156,6 +163,7 @@ fun ScenesScreen(
                     onClick = {
                         busy = true
                         error = null
+                        keyError = null
                         scope.launch {
                             val result = StudioActions.regenerateScene(
                                 workspace = workspace,
@@ -167,7 +175,8 @@ fun ScenesScreen(
                                 editing = null
                                 reload()
                             } else {
-                                error = StudioActions.errorOf(result)
+                                keyError = StudioActions.missingKeyProvider(result)
+                                if (keyError == null) error = StudioActions.errorOf(result)
                             }
                         }
                     },
