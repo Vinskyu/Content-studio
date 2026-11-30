@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,11 +34,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.ui.theme.ActionSolidBg
 import com.contentstudio.app.ui.theme.ActionSolidText
@@ -52,6 +46,7 @@ import com.contentstudio.app.ui.theme.ErrorCardText
 import com.contentstudio.app.ui.theme.InputContainerBorder
 import com.contentstudio.app.ui.theme.SurfaceCard
 import com.contentstudio.app.ui.theme.TextMuted
+import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.TextPrimary
 import com.contentstudio.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +59,8 @@ private fun extractLastAuthError(health: JSONObject?): String? {
     val err = health.optString("last_auth_error", "")
     return if (err.isNotBlank() && err != "null") err else null
 }
+
+private val DS = StudioDesignSystem
 
 @Composable
 fun AuthScreen(
@@ -93,18 +90,18 @@ fun AuthScreen(
             .background(BgDark)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(20.dp),
+            .padding(DS.Space20),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(DS.ShapeInner)
                 .background(SurfaceCard)
-                .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .border(DS.DividerThickness, BorderSubtle, DS.ShapeInner)
+                .padding(DS.Space20),
+            verticalArrangement = Arrangement.spacedBy(DS.Space16)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -113,41 +110,30 @@ fun AuthScreen(
             ) {
                 Text(
                     text = "CONTENT STUDIO",
-                    fontFamily = FontFamily.Default,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    style = DS.TypeOnboardTitle
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(DS.ShapeMicro)
                         .background(CardHighlight)
-                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .border(DS.DividerThickness, BorderSubtle, DS.ShapeMicro)
+                        .padding(horizontal = DS.Space8, vertical = DS.Space3)
                 ) {
                     Text(
                         text = "Antigravity CLI",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextSecondary
+                        style = DS.TypeOnboardTinyMuted
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DS.Space4)) {
                 Text(
                     text = "AUTENTIKASI ANTIGRAVITY",
-                    fontFamily = FontFamily.Default,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    style = DS.TypeOnboardTitle
                 )
                 Text(
                     text = "Masuk menggunakan akun Google Anda via browser perangkat. Token disimpan secara lokal tanpa API Key manual.",
-                    fontFamily = FontFamily.Default,
-                    fontSize = 13.sp,
-                    color = TextSecondary
+                    style = DS.TypeOnboardBody
                 )
             }
 
@@ -155,16 +141,14 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(DS.ShapeInner)
                         .background(BgDark)
-                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
-                        .padding(12.dp)
+                        .border(DS.DividerThickness, BorderSubtle, DS.ShapeInner)
+                        .padding(DS.Space12)
                 ) {
                     Text(
                         text = statusMessage!!,
-                        fontFamily = FontFamily.Default,
-                        fontSize = 12.sp,
-                        color = TextPrimary
+                        style = DS.TypeOnboardText
                     )
                 }
             }
@@ -173,11 +157,11 @@ fun AuthScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(DS.ShapeInner)
                         .background(ErrorCardBg)
-                        .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(6.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .border(DS.DividerThickness, ErrorCardBorder, DS.ShapeInner)
+                        .padding(DS.Space12),
+                    verticalArrangement = Arrangement.spacedBy(DS.Space8)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -186,43 +170,35 @@ fun AuthScreen(
                     ) {
                         Text(
                             text = "DETAIL ERROR OAUTH",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ErrorCardText
+                            style = DS.TypeOnboardTinyDanger
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(DS.ShapeMicro)
                                 .background(CardHighlight)
-                                .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(4.dp))
+                                .border(DS.DividerThickness, ErrorCardBorder, DS.ShapeMicro)
                                 .clickable {
                                     clipboardManager.setText(AnnotatedString(lastAuthError!!))
                                     copiedError = true
                                 }
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = DS.Space8, vertical = DS.Space3)
                         ) {
                             Text(
                                 text = if (copiedError) "Copied" else "Copy",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ErrorCardText
+                                style = DS.TypeOnboardTinyDanger
                             )
                         }
                     }
                     Text(
                         text = lastAuthError!!,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = ErrorCardText
+                        style = DS.TypeOnboardDangerMeta
                     )
                 }
             }
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(DS.Space10)
             ) {
                 Button(
                     onClick = {
@@ -264,7 +240,7 @@ fun AuthScreen(
                     },
                     enabled = !isStartingAuth,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = DS.ShapeInner,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ActionSolidBg,
                         contentColor = ActionSolidText
@@ -272,9 +248,7 @@ fun AuthScreen(
                 ) {
                     Text(
                         text = if (isStartingAuth) "MENYIAPKAN OAUTH..." else "LOGIN AKUN GOOGLE (OAUTH)",
-                        fontFamily = FontFamily.Default,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        style = DS.TypeOnboardButton
                     )
                 }
 
@@ -283,48 +257,40 @@ fun AuthScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(DS.ShapeInner)
                             .background(BgDark)
-                            .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .border(DS.DividerThickness, BorderSubtle, DS.ShapeInner)
+                            .padding(DS.Space12),
+                        verticalArrangement = Arrangement.spacedBy(DS.Space8)
                     ) {
                         Text(
                             text = "Tempel kode autentikasi dari browser (jika diminta)",
-                            fontFamily = FontFamily.Default,
-                            fontSize = 12.sp,
-                            color = TextSecondary
+                            style = DS.TypeOnboardCaption
                         )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(DS.Space8),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(DS.ShapeMicro)
                                     .background(SurfaceCard)
-                                    .border(0.5.dp, InputContainerBorder, RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                                    .border(DS.DividerThickness, InputContainerBorder, DS.ShapeMicro)
+                                    .padding(horizontal = DS.Space10, vertical = DS.Space9)
                             ) {
                                 if (authCodeInput.isEmpty()) {
                                     Text(
                                         text = "Kode otorisasi...",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = TextMuted
+                                        style = DS.TypeOnboardMetaMuted
                                     )
                                 }
                                 BasicTextField(
                                     value = authCodeInput,
                                     onValueChange = { authCodeInput = it },
-                                    textStyle = TextStyle(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = TextPrimary
-                                    ),
+                                    textStyle = DS.TypeOnboardMetaPrimary,
                                     cursorBrush = SolidColor(TextPrimary),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
@@ -356,20 +322,18 @@ fun AuthScreen(
                                     }
                                 },
                                 enabled = canSubmitCode,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = DS.ShapeMicro,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (canSubmitCode) ActionSolidBg else CardHighlight,
                                     contentColor = if (canSubmitCode) ActionSolidText else TextMuted,
                                     disabledContainerColor = CardHighlight,
                                     disabledContentColor = TextMuted
                                 ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = DS.Space10, vertical = DS.Space8)
                             ) {
                                 Text(
                                     text = if (isSubmittingCode) "PROSES..." else "KONFIRMASI KODE",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
+                                    style = DS.TypeOnboardTinyButton
                                 )
                             }
                         }
@@ -401,15 +365,13 @@ fun AuthScreen(
                     },
                     enabled = !isChecking,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = DS.ShapeInner,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
                     border = ButtonDefaults.outlinedButtonBorder.copy(brush = SolidColor(BorderSubtle))
                 ) {
                     Text(
                         text = if (isChecking) "MEMERIKSA..." else "CEK STATUS LOGIN",
-                        fontFamily = FontFamily.Default,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        style = DS.TypeOnboardActionSoft
                     )
                 }
             }

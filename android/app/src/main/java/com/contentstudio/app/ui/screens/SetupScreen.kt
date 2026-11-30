@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -57,10 +56,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.contentstudio.app.runtime.BootstrapInstaller
 import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.ui.theme.ActionSolidBg
@@ -75,9 +70,12 @@ import com.contentstudio.app.ui.theme.ProgressBarError
 import com.contentstudio.app.ui.theme.ProgressBarFill
 import com.contentstudio.app.ui.theme.ProgressBarTrack
 import com.contentstudio.app.ui.theme.SurfaceCard
+import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.TextPrimary
 import com.contentstudio.app.ui.theme.TextSecondary
 import java.io.File
+
+private val DS = StudioDesignSystem
 
 @Composable
 fun SetupScreen(
@@ -162,18 +160,18 @@ fun SetupScreen(
             .background(BgDark)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(20.dp),
+            .padding(DS.Space20),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(DS.ShapeInner)
                 .background(SurfaceCard)
-                .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .border(DS.DividerThickness, BorderSubtle, DS.ShapeInner)
+                .padding(DS.Space20),
+            verticalArrangement = Arrangement.spacedBy(DS.Space14)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -182,36 +180,28 @@ fun SetupScreen(
             ) {
                 Text(
                     text = "CONTENT STUDIO",
-                    fontFamily = FontFamily.Default,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    style = DS.TypeOnboardTitle
                 )
 
                 if (!isAlreadyInstalled) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(DS.Space8),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "$displayPct%",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = TextSecondary
+                            style = DS.TypeOnboardMeta
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(DS.ShapeMicro)
                                 .background(CardHighlight)
-                                .border(0.5.dp, BorderSubtle, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .border(DS.DividerThickness, BorderSubtle, DS.ShapeMicro)
+                                .padding(horizontal = DS.Space8, vertical = DS.Space3)
                         ) {
                             Text(
                                 text = "$clampedStage/4",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
+                                style = DS.TypeOnboardMetaStrong
                             )
                         }
                     }
@@ -224,19 +214,17 @@ fun SetupScreen(
                 } else {
                     "Menyiapkan lingkungan Linux lokal, Node.js, Python, dan Antigravity CLI (hanya sekali saat pemasangan pertama)."
                 },
-                fontFamily = FontFamily.Default,
-                fontSize = 13.sp,
-                color = TextSecondary
+                style = DS.TypeOnboardBody
             )
 
-            // Progress Bar Track (Flat tipis 4.dp #232328)
+            // Progress Bar Track (Flat tipis DS.Space4 #232328)
             if (isAlreadyInstalled) {
                 // Mode startup cepat: indeterminate sliding pill halus
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(DS.Space4)
+                        .clip(DS.ShapeMicro)
                         .background(ProgressBarTrack)
                 ) {
                     val trackWidth = maxWidth
@@ -247,7 +235,7 @@ fun SetupScreen(
                             .offset(x = xOffset)
                             .width(pillWidth)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(DS.ShapeMicro)
                             .background(
                                 if (setupError != null) ProgressBarError else ProgressBarFill
                             )
@@ -258,15 +246,15 @@ fun SetupScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(DS.Space4)
+                        .clip(DS.ShapeMicro)
                         .background(ProgressBarTrack)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(currentProgress.coerceIn(0f, 1f))
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(DS.ShapeMicro)
                             .background(
                                 if (setupError != null) {
                                     ProgressBarError
@@ -285,10 +273,7 @@ fun SetupScreen(
             ) { currentMsg ->
                 Text(
                     text = currentMsg,
-                    fontFamily = FontFamily.Default,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary
+                    style = DS.TypeOnboardBodyStrong
                 )
             }
 
@@ -296,24 +281,19 @@ fun SetupScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(DS.ShapeInner)
                         .background(ErrorCardBg)
-                        .border(0.5.dp, ErrorCardBorder, RoundedCornerShape(6.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .border(DS.DividerThickness, ErrorCardBorder, DS.ShapeInner)
+                        .padding(DS.Space12),
+                    verticalArrangement = Arrangement.spacedBy(DS.Space6)
                 ) {
                     Text(
                         text = "KENDALA SISTEM",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ErrorCardText
+                        style = DS.TypeOnboardTinyDanger
                     )
                     Text(
                         text = setupError!!,
-                        fontFamily = FontFamily.Default,
-                        fontSize = 12.sp,
-                        color = ErrorCardText
+                        style = DS.TypeOnboardDangerBody
                     )
                 }
             }
@@ -322,29 +302,25 @@ fun SetupScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(DS.ShapeInner)
                     .background(BgDark)
-                    .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                    .border(DS.DividerThickness, BorderSubtle, DS.ShapeInner)
                     .clickable { showLogs = !showLogs }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = DS.Space12, vertical = DS.Space9),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Log Terminal (${logs.size} baris)",
-                    fontFamily = FontFamily.Default,
-                    fontSize = 12.sp,
-                    color = TextSecondary
+                    style = DS.TypeOnboardCaption
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space10),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (copiedLog) "Copied" else "Copy",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = TextPrimary,
+                        style = DS.TypeOnboardMetaPrimary,
                         modifier = Modifier.clickable {
                             clipboardManager.setText(AnnotatedString(logs.joinToString("\n")))
                             copiedLog = true
@@ -352,9 +328,7 @@ fun SetupScreen(
                     )
                     Text(
                         text = if (showLogs) "Close" else "View",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = TextPrimary
+                        style = DS.TypeOnboardMetaPrimary
                     )
                 }
             }
@@ -363,23 +337,21 @@ fun SetupScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .height(DS.LogPanelHeight)
+                        .clip(DS.ShapeInner)
                         .background(BgDark)
-                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(6.dp))
-                        .padding(10.dp)
+                        .border(DS.DividerThickness, BorderSubtle, DS.ShapeInner)
+                        .padding(DS.Space10)
                 ) {
                     LazyColumn(
                         state = logListState,
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(DS.Space2)
                     ) {
                         items(logs) { line ->
                             Text(
                                 text = line,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = TextSecondary
+                                style = DS.TypeOnboardLog
                             )
                         }
                     }
@@ -388,7 +360,7 @@ fun SetupScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(DS.Space8)
             ) {
                 if (!isBatteryExempt && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     OutlinedButton(
@@ -401,15 +373,13 @@ fun SetupScreen(
                             } catch (_: Exception) {}
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = DS.ShapeInner,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
                         border = ButtonDefaults.outlinedButtonBorder.copy(brush = SolidColor(BorderSubtle))
                     ) {
                         Text(
                             text = "IZINKAN BACKGROUND",
-                            fontFamily = FontFamily.Default,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            style = DS.TypeOnboardActionSmall
                         )
                     }
                 }
@@ -418,7 +388,7 @@ fun SetupScreen(
                     Button(
                         onClick = { LinuxRuntimeManager.startSetup(context, forceRetry = true) },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = DS.ShapeInner,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ActionSolidBg,
                             contentColor = ActionSolidText
@@ -426,9 +396,7 @@ fun SetupScreen(
                     ) {
                         Text(
                             text = "ULANGI",
-                            fontFamily = FontFamily.Default,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                            style = DS.TypeOnboardButton
                         )
                     }
                 }
