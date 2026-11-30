@@ -628,7 +628,8 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
                 attachments: Optional[List[str]] = None, effort: str = "medium",
                 max_tokens: int = 4096, tools: bool = True,
                 on_delta: Optional[Callable[[str], None]] = None,
-                cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                cfg: Optional[Dict[str, Any]] = None,
+                timeout: float = 180.0) -> Dict[str, Any]:
     """Satu panggilan Direct API lengkap dengan loop tool-calling (maks 8)."""
     cfg = cfg or pc.load_config()
     provider = (provider or "").lower()
@@ -683,7 +684,7 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
                 parsed = _stream_openai(url, headers, payload, provider, on_delta=on_delta)
         else:
             url, headers = _endpoint(provider, model, cfg)
-            data = _post_json(provider, url, headers, payload)
+            data = _post_json(provider, url, headers, payload, timeout=timeout)
             if provider == "gemini":
                 parsed = _parse_gemini_response(data)
             else:
@@ -941,8 +942,13 @@ def run_agent_turn(
     mode: str = "director",
     on_delta: Optional[Callable[[str], None]] = None,
     event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    timeout: float = 180.0,
 ) -> Dict[str, Any]:
-    """Eksekusi satu giliran agen lewat hub: route → handoff → fallback → record."""
+    """Eksekusi satu giliran agen lewat hub: route → handoff → fallback → record.
+
+    `timeout` membatasi satu panggilan provider (detik) agar tidak ada
+    permintaan yang menunggu tanpa akhir.
+    """
     cfg = pc.load_config()
     effort = (effort or cfg.get("reasoning_effort") or "medium").lower()
     attachments = [a for a in (attachments or []) if a]
@@ -981,10 +987,11 @@ def run_agent_turn(
                 session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
             )
             if pid in pc.CLI_PROVIDERS:
-                result = run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt, effort)
+                result = run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt, effort,
+                                       timeout=max(30, int(timeout)))
             else:
                 result = direct_chat(pid, mid, handoff, user_prompt, attachments, effort,
-                                     on_delta=on_delta, cfg=cfg)
+                                     on_delta=on_delta, cfg=cfg, timeout=timeout)
             used = {"provider": pid, "model": result.get("model") or mid}
             break
         except Exception as exc:

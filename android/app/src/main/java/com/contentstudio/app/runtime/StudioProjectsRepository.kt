@@ -51,6 +51,7 @@ data class IdeaBrief(
     val idea: String = "",
     val references: List<ReferenceItem> = emptyList(),
     val model: String = "",
+    val automatic: Boolean = false,
 )
 
 data class IdeaBriefResult(
@@ -326,6 +327,7 @@ object StudioProjectsRepository {
                 idea = obj.optString("idea", idea),
                 references = refs,
                 model = obj.optString("model"),
+                automatic = obj.optBoolean("automatic", false) || res.optBoolean("automatic", false),
             ),
             suggestion = res.optString("suggestion"),
             sameNicheProject = res.optString("same_niche_project"),

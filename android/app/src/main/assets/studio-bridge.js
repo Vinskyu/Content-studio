@@ -4180,6 +4180,7 @@ function buildIdeaBrief(idea, opts = {}) {
     references: Array.isArray(opts.references) ? opts.references : [],
     agent: opts.agent || 'auto',
     model: opts.model || '',
+    automatic: opts.automatic === true,
   };
 }
 
@@ -4709,23 +4710,55 @@ const server = http.createServer(async (req, res) => {
     const idea = String(body.idea || '').trim();
     if (!idea) return sendJson(res, 400, { status: 'error', error: 'Ide tidak boleh kosong' });
     const urls = sanitizeUrls(body.urls || body.references || []);
-    const brief = buildIdeaBrief(idea, {
-      niche: body.niche,
-      aspect_ratio: body.aspect_ratio,
-      platform: body.platform,
-      style: body.style,
-      references: urls.map((u) => readCachedDna(u) ? {
-        url: u,
-        dna: readCachedDna(u).dna,
-        summary: dnaSummary(readCachedDna(u).dna),
-      } : { url: u, summary: 'sedang dianalisis' }),
-      agent: body.agent || 'auto',
-      model: body.model || '',
+    const niche = String(body.niche || '').trim();
+    const references = urls.map((u) => {
+      const cached = readCachedDna(u);
+      return cached
+        ? { url: u, dna: cached.dna, summary: dnaSummary(cached.dna) }
+        : { url: u, summary: 'sedang dianalisis' };
     });
+
+    // Brief dibuat Agent Hub dengan model kuat (aturan Auto: Brief = kuat).
+    let generated = null;
+    try {
+      const args = ['engine/agent_hub.py', 'brief', '--idea', idea];
+      if (niche) args.push('--niche', niche);
+      if (references.length) args.push('--references-json', JSON.stringify(references));
+      generated = await runStudioPython(args, 60000);
+    } catch (e) {
+      generated = { status: 'fallback', automatic: true, error: String(e.message || '').slice(0, 200) };
+    }
+
+    let brief;
+    if (generated && generated.status === 'ok' && generated.brief && typeof generated.brief === 'object') {
+      brief = {
+        ...generated.brief,
+        niche,
+        idea,
+        references,
+        agent: generated.agent || body.agent || 'auto',
+        model: String(generated.model || ''),
+        automatic: false,
+      };
+    } else {
+      brief = buildIdeaBrief(idea, {
+        niche,
+        aspect_ratio: body.aspect_ratio,
+        platform: body.platform,
+        style: body.style,
+        references,
+        agent: body.agent || 'auto',
+        automatic: true,
+      });
+      brief.note = 'Draf otomatis';
+    }
     const sameNicheProject = findProjectByNiche(brief.niche);
     return sendJson(res, 200, {
       status: 'ok',
       brief,
+      automatic: brief.automatic === true,
+      agent: brief.agent || 'auto',
+      model: brief.model || '',
       suggestion: sameNicheProject
         ? `Niche sama dengan proyek "${sameNicheProject}". Tambahkan sebagai cabang di proyek itu, atau buat proyek baru.`
         : 'Belum ada proyek dengan niche ini. Buat proyek baru.',

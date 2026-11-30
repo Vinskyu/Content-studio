@@ -274,6 +274,15 @@ private fun BriefCard(
                 color = DS.TextSecondary,
             )
             Text(text = "Gaya: ${brief.style}", style = DS.TypeBodySmall)
+            val modelLabel = when {
+                brief.model.isNotBlank() && brief.automatic -> "Model: ${brief.model} · Draf otomatis"
+                brief.model.isNotBlank() -> "Model: ${brief.model}"
+                brief.automatic -> "Draf otomatis"
+                else -> ""
+            }
+            if (modelLabel.isNotBlank()) {
+                Text(text = modelLabel, style = DS.TypeMeta, color = DS.TextSecondary)
+            }
             brief.points.forEachIndexed { index, point ->
                 Text(text = "${index + 1}. $point", style = DS.TypeBodySmall)
             }

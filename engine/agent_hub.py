@@ -22,6 +22,7 @@ if _ROOT_DIR not in sys.path:
     sys.path.append(_ROOT_DIR)
 
 import json
+import re
 
 AGENT_LABELS = {
     "antigravity": "Antigravity",
@@ -36,6 +37,22 @@ AGENT_ORDER = ["antigravity", "groq", "gemini", "openrouter"]
 # cepat & murah. Nilainya adalah task_type milik task_router.
 STRONG_TASKS = ("deep_creative", "multimodal_visual", "complex_agent")
 CHEAP_TASKS = ("fast_chat", "pipeline_execution")
+
+# Brief produksi selalu masuk aturan Auto "Brief = model kuat".
+BRIEF_TASK = "deep_creative"
+BRIEF_TIMEOUT = 45.0
+BRIEF_FIELDS = ("title", "platform", "format", "aspect_ratio", "duration", "style")
+BRIEF_RATIOS = ("16:9", "9:16", "1:1", "4:5")
+BRIEF_INSTRUCTION = (
+    "Kamu perencana konten senior ContentStudio.\n"
+    "Ubah ide pengguna menjadi satu brief produksi ringkas dan siap eksekusi.\n"
+    "Balas HANYA objek JSON valid tanpa markdown, tanpa pagar kode, dan tanpa penjelasan, "
+    "dengan bentuk persis:\n"
+    '{"title":"...","platform":"...","format":"short|long",'
+    '"aspect_ratio":"16:9|9:16|1:1|4:5","duration":"...","style":"...",'
+    '"points":["...","...","..."]}\n'
+    "points wajib tepat 3 poin utama eksekusi. Gunakan Bahasa Indonesia."
+)
 
 
 def _providers(catalog):
@@ -149,6 +166,154 @@ def resolve_for_task(task_type, agents):
         "model": model["id"],
         "model_label": model.get("label") or model["id"],
         "strong": strong,
+    }
+
+
+def _reference_lines(references):
+    """Ringkas DNA referensi yang sudah dianalisis menjadi baris pendek."""
+    lines = []
+    for ref in references or []:
+        if isinstance(ref, str):
+            if ref.strip():
+                lines.append("- " + ref.strip())
+            continue
+        if not isinstance(ref, dict):
+            continue
+        url = str(ref.get("url") or "").strip()
+        summary = str(ref.get("summary") or "").strip()
+        dna = ref.get("dna") if isinstance(ref.get("dna"), dict) else {}
+        dna_bits = []
+        for key in ("aspect_ratio", "pacing", "audio_style", "mechanics_summary"):
+            value = dna.get(key)
+            if value not in (None, ""):
+                dna_bits.append(str(value))
+        parts = [p for p in (url, summary, "; ".join(dna_bits)[:240]) if p]
+        if parts:
+            lines.append("- " + " · ".join(parts))
+    return lines[:3]
+
+
+def build_brief_prompt(idea, niche="", references=None):
+    """Prompt sistem + data ide dan DNA referensi untuk satu brief."""
+    lines = [BRIEF_INSTRUCTION, "", f"Ide: {str(idea or '').strip()}"]
+    if str(niche or "").strip():
+        lines.append(f"Niche proyek terkait: {str(niche).strip()}")
+    refs = _reference_lines(references)
+    if refs:
+        lines.append("Ringkasan DNA referensi:")
+        lines.extend(refs)
+    return "\n".join(lines)
+
+
+def parse_brief_json(text):
+    """Ambil dan validasi brief dari balasan model; None bila tidak sah."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
+    raw = re.sub(r"```\s*$", "", raw).strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start:end + 1])
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    brief = {}
+    for key in BRIEF_FIELDS:
+        value = str(data.get(key) or "").strip()
+        if not value:
+            return None
+        brief[key] = value
+    points = data.get("points")
+    if isinstance(points, str):
+        points = [p for p in re.split(r"[\n;]+", points)]
+    if not isinstance(points, list):
+        return None
+    points = [str(p).strip() for p in points if str(p).strip()]
+    if len(points) < 3:
+        return None
+    brief["points"] = points[:3]
+    fmt = brief["format"].lower()
+    brief["format"] = "long" if ("long" in fmt or "panjang" in fmt) else "short"
+    ratio = brief["aspect_ratio"].replace(" ", "")
+    brief["aspect_ratio"] = ratio if ratio in BRIEF_RATIOS else "9:16"
+    return brief
+
+
+def _default_brief_runner(prompt, choice):
+    from engine import llm_hub
+
+    return llm_hub.run_agent_turn(
+        prompt,
+        provider=choice["agent"],
+        model=choice["model"],
+        mode="scriptwriter",
+        timeout=BRIEF_TIMEOUT,
+    )
+
+
+def brief_for_idea(idea, niche="", references=None, runner=None, agents=None):
+    """Brief produksi oleh model kuat; coba ulang sekali bila JSON rusak.
+
+    `runner(prompt, choice)` dapat diganti untuk tes offline. Bila tidak ada
+    agen siap atau dua percobaan gagal, hasilnya `status=fallback` supaya
+    pemanggil memakai draf deterministik berlabel "Draf otomatis".
+    """
+    idea = str(idea or "").strip()
+    if not idea:
+        return {"status": "error", "automatic": True, "error": "Ide tidak boleh kosong"}
+    if agents is None:
+        try:
+            agents = catalog_payload().get("agents") or []
+        except Exception:
+            agents = []
+    choice = resolve_for_task(BRIEF_TASK, agents)
+    if not choice:
+        return {
+            "status": "fallback",
+            "automatic": True,
+            "reason": "no_agent_ready",
+            "error": "Belum ada agen siap; brief memakai draf otomatis.",
+        }
+    runner = runner or _default_brief_runner
+    prompt = build_brief_prompt(idea, niche, references)
+    errors = []
+    for attempt in range(2):
+        try:
+            attempt_prompt = prompt if attempt == 0 else (
+                prompt + "\n\nBalasan sebelumnya tidak valid. Balas ulang HANYA JSON valid "
+                "sesuai bentuk di atas, tanpa teks lain."
+            )
+            result = runner(attempt_prompt, choice)
+            text = ""
+            if isinstance(result, dict):
+                text = str(result.get("reply") or result.get("content") or "")
+            brief = parse_brief_json(text)
+            if brief:
+                return {
+                    "status": "ok",
+                    "automatic": False,
+                    "brief": brief,
+                    "agent": choice["agent"],
+                    "agent_name": choice.get("agent_name") or choice["agent"],
+                    "requested_model": choice["model"],
+                    "model": reported_model(result) or choice["model"],
+                    "strong": bool(choice.get("strong")),
+                    "attempts": attempt + 1,
+                }
+            errors.append("JSON tidak valid")
+        except Exception as exc:
+            errors.append(str(exc)[:160])
+    return {
+        "status": "fallback",
+        "automatic": True,
+        "reason": "invalid_response",
+        "error": ("; ".join(errors)[:280] or "Balasan agen tidak bisa dipakai"),
+        "agent": choice["agent"],
+        "requested_model": choice["model"],
     }
 
 
@@ -269,6 +434,23 @@ def main(argv=None):
             if arg == "--model" and i + 1 < len(argv):
                 model = argv[i + 1]
         print(json.dumps(test_model(provider, model), ensure_ascii=False))
+        return 0
+    if argv and argv[0] == "brief":
+        idea = ""
+        niche = ""
+        references = []
+        for i, arg in enumerate(argv):
+            if arg == "--idea" and i + 1 < len(argv):
+                idea = argv[i + 1]
+            if arg == "--niche" and i + 1 < len(argv):
+                niche = argv[i + 1]
+            if arg == "--references-json" and i + 1 < len(argv):
+                try:
+                    parsed = json.loads(argv[i + 1])
+                    references = parsed if isinstance(parsed, list) else []
+                except Exception:
+                    references = []
+        print(json.dumps(brief_for_idea(idea, niche, references), ensure_ascii=False))
         return 0
     if argv and argv[0] == "report" and len(argv) > 1:
         try:

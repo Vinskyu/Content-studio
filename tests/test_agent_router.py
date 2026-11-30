@@ -5,6 +5,7 @@ router pindah agen saat kuota habis, dan nama model yang dipakai UI berasal dari
 field `model` pada respons (bukan nama pilihan pengguna).
 """
 
+import json
 import os
 import sys
 import unittest
@@ -95,6 +96,81 @@ class AgentRouterTest(unittest.TestCase):
         self.assertEqual(strong["model"], "gemini-live-kuat")
         self.assertFalse(cheap["strong"])
         self.assertEqual(cheap["model"], "groq-live-cepat")
+
+    # ── Brief oleh LLM (I1) ──────────────────────────────────────────────
+
+    def test_brief_uses_strong_agent_and_provider_reported_model(self):
+        agents = agent_hub.build_agents(CATALOG, {"providers": {}})
+        prompts = []
+
+        def runner(prompt, choice):
+            prompts.append((prompt, choice))
+            return {
+                "reply": json.dumps({
+                    "title": "Kopi untuk pemula",
+                    "platform": "TikTok",
+                    "format": "short",
+                    "aspect_ratio": "9:16",
+                    "duration": "45 detik",
+                    "style": "Edukasi cepat",
+                    "points": ["Hook biji kopi", "Demo seduh", "Ajakan simpan"],
+                }),
+                "model": "model-dilaporkan-provider",
+            }
+
+        res = agent_hub.brief_for_idea(
+            "tips memilih kopi", niche="kopi",
+            references=[{"url": "https://contoh.test/a", "summary": "9:16, cepat"}],
+            runner=runner, agents=agents,
+        )
+        self.assertEqual(res["status"], "ok")
+        self.assertFalse(res["automatic"])
+        self.assertEqual(res["agent"], "gemini")
+        self.assertEqual(res["model"], "model-dilaporkan-provider")
+        self.assertEqual(len(res["brief"]["points"]), 3)
+        self.assertIn("kopi", prompts[0][0])
+        self.assertIn("9:16", prompts[0][0])
+
+    def test_brief_retries_once_when_json_broken(self):
+        calls = []
+
+        def runner(prompt, choice):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return {"reply": "ini bukan json"}
+            return {"reply": (
+                "```json\n{\"title\":\"T\",\"platform\":\"P\",\"format\":\"long\","
+                "\"aspect_ratio\":\"16:9\",\"duration\":\"8 menit\",\"style\":\"S\","
+                "\"points\":[\"a\",\"b\",\"c\"]}\n```"
+            )}
+
+        res = agent_hub.brief_for_idea(
+            "ide", runner=runner, agents=agent_hub.build_agents(CATALOG, {"providers": {}}),
+        )
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["attempts"], 2)
+        self.assertEqual(res["brief"]["format"], "long")
+
+    def test_brief_falls_back_when_two_attempts_broken(self):
+        def runner(prompt, choice):
+            return {"reply": "tidak ada json"}
+
+        res = agent_hub.brief_for_idea(
+            "ide", runner=runner, agents=agent_hub.build_agents(CATALOG, {"providers": {}}),
+        )
+        self.assertEqual(res["status"], "fallback")
+        self.assertTrue(res["automatic"])
+        self.assertEqual(res["reason"], "invalid_response")
+
+    def test_brief_falls_back_without_ready_agent(self):
+        res = agent_hub.brief_for_idea("ide", agents=[])
+        self.assertEqual(res["status"], "fallback")
+        self.assertTrue(res["automatic"])
+        self.assertEqual(res["reason"], "no_agent_ready")
+
+    def test_parse_brief_json_rejects_incomplete_payload(self):
+        self.assertIsNone(agent_hub.parse_brief_json('{"title":"x"}'))
+        self.assertIsNone(agent_hub.parse_brief_json("bukan json"))
 
 
 if __name__ == "__main__":
