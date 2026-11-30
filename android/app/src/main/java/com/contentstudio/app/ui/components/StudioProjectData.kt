@@ -25,13 +25,22 @@ data class StudioProject(
     val bgmFile: String = "",
     val outputFile: String = "",
     val hasProjectFile: Boolean = false,
+    val references: List<StudioReference> = emptyList(),
 ) {
+    // Referensi hanya dipakai untuk analisis pola, bukan sebagai klip hasil akhir.
+    val referenceSummary: String get() = references.joinToString(" · ") { it.title }
     val scriptDone: Boolean get() = script.isNotBlank()
     val scenesDone: Boolean get() = scenes.isNotEmpty()
     val assetsDone: Boolean get() = scenes.any { it.visual.isNotBlank() }
     val voiceDone: Boolean get() = voFile.isNotBlank()
     val renderDone: Boolean get() = outputFile.isNotBlank()
 }
+
+data class StudioReference(
+    val url: String,
+    val title: String,
+    val summary: String = "",
+)
 
 /** Membaca satu proyek beserta naskah dan status tahapnya. Panggil dari Dispatchers.IO. */
 fun loadStudioProject(workspace: String): StudioProject {
@@ -57,6 +66,21 @@ fun loadStudioProject(workspace: String): StudioProject {
         .getOrNull()
         .orEmpty()
     val audio = raw?.optJSONObject("audio")
+    val references = mutableListOf<StudioReference>()
+    raw?.optJSONArray("references")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val ref = arr.optJSONObject(i) ?: continue
+            val url = ref.optString("url")
+            if (url.isBlank()) continue
+            references.add(
+                StudioReference(
+                    url = url,
+                    title = ref.optString("title", url),
+                    summary = ref.optString("dna_summary", ref.optJSONObject("dna")?.optString("mechanics_summary").orEmpty()),
+                ),
+            )
+        }
+    }
     return StudioProject(
         name = workspace,
         aspectRatio = raw?.optString("aspect_ratio", "9:16") ?: "9:16",
@@ -67,6 +91,7 @@ fun loadStudioProject(workspace: String): StudioProject {
         bgmFile = audio?.optString("bgm_file", "").orEmpty(),
         outputFile = raw?.optString("output_file", "").orEmpty(),
         hasProjectFile = raw != null,
+        references = references,
     )
 }
 

@@ -1,0 +1,544 @@
+package com.contentstudio.app.runtime
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/** Ringkasan satu Proyek induk (bukan Cabang). */
+data class ProjectSummary(
+    val name: String,
+    val niche: String = "",
+    val rules: String = "",
+    val references: List<ReferenceItem> = emptyList(),
+    val branchCount: Int = 1,
+    val legacy: Boolean = false,
+    val progressLabel: String = "Naskah · 1 dari 5",
+    val progressDone: Int = 0,
+    val branchNames: List<String> = emptyList(),
+)
+
+data class BranchSummary(
+    val workspace: String,
+    val branch: String,
+    val parent: String = "",
+    val niche: String = "",
+    val legacy: Boolean = false,
+    val progressLabel: String = "Naskah · 1 dari 5",
+)
+
+data class ReferenceItem(
+    val url: String,
+    val title: String = "",
+    val summary: String = "",
+)
+
+data class IdeaBrief(
+    val title: String,
+    val platform: String,
+    val format: String,
+    val aspectRatio: String,
+    val duration: String,
+    val style: String,
+    val points: List<String>,
+    val niche: String = "",
+    val idea: String = "",
+    val references: List<ReferenceItem> = emptyList(),
+    val model: String = "",
+)
+
+data class IdeaBriefResult(
+    val brief: IdeaBrief,
+    val suggestion: String,
+    val sameNicheProject: String = "",
+    val referenceUrls: List<String> = emptyList(),
+)
+
+data class AgentModel(
+    val id: String,
+    val label: String,
+)
+
+data class AgentInfo(
+    val id: String,
+    val name: String,
+    val ready: Boolean,
+    val models: List<AgentModel>,
+    val quotaLabel: String = "",
+    val quotaRemaining: Int? = null,
+)
+
+data class AgentHubState(
+    val agents: List<AgentInfo> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val lastSync: String = "",
+) {
+    fun strongestReady(): Pair<AgentInfo, AgentModel>? {
+        for (agent in agents) {
+            if (!agent.ready) continue
+            val model = agent.models.firstOrNull() ?: continue
+            return agent to model
+        }
+        return null
+    }
+}
+
+data class TestModelResult(
+    val ok: Boolean,
+    val provider: String,
+    val requestedModel: String,
+    val reportedModel: String,
+    val latencyMs: Long,
+    val resultText: String = "",
+    val error: String = "",
+) {
+    val mismatch: Boolean
+        get() = ok && requestedModel.isNotBlank() && reportedModel.isNotBlank() &&
+            requestedModel != reportedModel
+}
+
+data class ReferenceJobState(
+    val id: String,
+    val state: String,
+    val items: List<ReferenceItem> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val canUpdateYtdlp: Boolean = false,
+)
+
+/** Draf ide lokal yang belum diterima menjadi proyek. */
+data class IdeaDraft(
+    val id: String,
+    val text: String,
+    val urls: List<String> = emptyList(),
+    val projectHint: String = "",
+)
+
+data class ProjectIdea(
+    val text: String,
+    val urls: List<String> = emptyList(),
+)
+
+/**
+ * SSOT Proyek/Cabang/Agent Hub. Semua data berasal dari engine lewat HTTP;
+ * kartu di UI tidak menyimpan salinan sendiri.
+ */
+object StudioProjectsRepository {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _projects = MutableStateFlow<List<ProjectSummary>>(emptyList())
+    val projects: StateFlow<List<ProjectSummary>> = _projects.asStateFlow()
+
+    private val _niches = MutableStateFlow<List<String>>(emptyList())
+    val niches: StateFlow<List<String>> = _niches.asStateFlow()
+
+    private val _branches = MutableStateFlow<Map<String, List<BranchSummary>>>(emptyMap())
+    val branches: StateFlow<Map<String, List<BranchSummary>>> = _branches.asStateFlow()
+
+    private val _agents = MutableStateFlow(AgentHubState())
+    val agents: StateFlow<AgentHubState> = _agents.asStateFlow()
+
+    private val _drafts = MutableStateFlow<List<IdeaDraft>>(emptyList())
+    val drafts: StateFlow<List<IdeaDraft>> = _drafts.asStateFlow()
+
+    fun refreshProjects(): List<ProjectSummary> {
+        val res = StudioApiClient.getBlocking("/api/projects")
+        val arr = res.optJSONArray("projects") ?: return _projects.value
+        val list = mutableListOf<ProjectSummary>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val refsArr = obj.optJSONArray("references")
+            val refs = mutableListOf<ReferenceItem>()
+            if (refsArr != null) {
+                for (r in 0 until refsArr.length()) {
+                    val ro = refsArr.optJSONObject(r) ?: continue
+                    val url = ro.optString("url")
+                    if (url.isBlank()) continue
+                    refs.add(
+                        ReferenceItem(
+                            url = url,
+                            title = ro.optString("title", url),
+                            summary = ro.optString("dna_summary"),
+                        ),
+                    )
+                }
+            }
+            val branchesArr = obj.optJSONArray("branches")
+            val branchNames = mutableListOf<String>()
+            if (branchesArr != null) {
+                for (b in 0 until branchesArr.length()) {
+                    val bo = branchesArr.optJSONObject(b) ?: continue
+                    branchNames.add(bo.optString("branch", bo.optString("workspace")))
+                }
+            }
+            val progress = obj.optJSONObject("progress")
+            list.add(
+                ProjectSummary(
+                    name = obj.optString("name", obj.optString("project_id")),
+                    niche = obj.optString("niche"),
+                    rules = obj.optString("rules"),
+                    references = refs,
+                    branchCount = obj.optInt("branch_count", 1),
+                    legacy = obj.optBoolean("legacy", false),
+                    progressLabel = progress?.optString("label") ?: "Naskah · 1 dari 5",
+                    progressDone = progress?.optInt("done", 0) ?: 0,
+                    branchNames = branchNames,
+                ),
+            )
+        }
+        _projects.value = list
+        val niches = res.optJSONArray("niches")
+        _niches.value = buildList {
+            if (niches != null) {
+                for (i in 0 until niches.length()) {
+                    val n = niches.optString(i)
+                    if (n.isNotBlank()) add(n)
+                }
+            }
+        }
+        return list
+    }
+
+    fun loadBranches(project: String): List<BranchSummary> {
+        val res = StudioApiClient.getBlocking("/workspaces/$project/branches")
+        val arr = res.optJSONArray("branches") ?: return _branches.value[project].orEmpty()
+        val list = mutableListOf<BranchSummary>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            list.add(
+                BranchSummary(
+                    workspace = obj.optString("workspace"),
+                    branch = obj.optString("branch", obj.optString("workspace")),
+                    parent = obj.optString("parent"),
+                    niche = obj.optString("niche"),
+                    legacy = obj.optBoolean("legacy", false),
+                    progressLabel = obj.optJSONObject("progress")?.optString("label")
+                        ?: "Naskah · 1 dari 5",
+                ),
+            )
+        }
+        _branches.value = _branches.value + (project to list)
+        return list
+    }
+
+    fun createBranch(project: String, name: String): JSONObject {
+        val res = StudioApiClient.postBlocking(
+            "/workspaces/$project/branches",
+            JSONObject().put("name", name),
+        )
+        if (res.isOk) scope.launch { refreshProjects() }
+        return res.body
+    }
+
+    fun updateProject(
+        project: String,
+        niche: String? = null,
+        rules: String? = null,
+        references: List<String>? = null,
+    ): JSONObject {
+        val payload = JSONObject()
+        if (niche != null) payload.put("niche", niche)
+        if (rules != null) payload.put("rules", rules)
+        if (references != null) {
+            val arr = org.json.JSONArray()
+            references.forEach { arr.put(it) }
+            payload.put("references", arr)
+        }
+        val res = StudioApiClient.putBlocking("/api/projects/$project", payload)
+        if (res.isOk) scope.launch { refreshProjects() }
+        return res.body
+    }
+
+    fun deleteProject(project: String, includeBranches: Boolean = true): JSONObject {
+        val payload = JSONObject().put("include_branches", includeBranches)
+        val res = StudioApiClient.requestBlocking("DELETE", "/api/projects/$project", payload)
+        if (res.isOk) {
+            _projects.value = _projects.value.filterNot { it.name == project }
+            scope.launch { refreshProjects() }
+        }
+        return res.body
+    }
+
+    fun deleteBranch(workspace: String, project: String): Boolean {
+        val res = StudioApiClient.deleteBlocking("/workspaces/$workspace")
+        if (res.isOk) {
+            _branches.value = _branches.value + (project to
+                _branches.value[project].orEmpty().filterNot { it.workspace == workspace })
+            scope.launch { refreshProjects() }
+        }
+        return res.isOk
+    }
+
+    fun ideaBrief(idea: String, urls: List<String> = emptyList(), niche: String = ""): IdeaBriefResult {
+        val arr = org.json.JSONArray()
+        urls.forEach { arr.put(it) }
+        val res = StudioApiClient.postBlocking(
+            "/api/ideas/brief",
+            JSONObject().put("idea", idea).put("urls", arr).put("niche", niche),
+            60_000,
+        )
+        val obj = res.optJSONObject("brief")
+            ?: return IdeaBriefResult(
+                brief = IdeaBrief("", "", "", "", "", "", emptyList()),
+                suggestion = res.error.ifBlank { "Brief tidak dapat dibuat" },
+            )
+        val pointsArr = obj.optJSONArray("points")
+        val points = mutableListOf<String>()
+        if (pointsArr != null) {
+            for (i in 0 until pointsArr.length()) points.add(pointsArr.optString(i))
+        }
+        val refsArr = obj.optJSONArray("references")
+        val refs = mutableListOf<ReferenceItem>()
+        if (refsArr != null) {
+            for (i in 0 until refsArr.length()) {
+                val ro = refsArr.optJSONObject(i) ?: continue
+                refs.add(
+                    ReferenceItem(
+                        url = ro.optString("url"),
+                        title = ro.optString("title", ro.optString("url")),
+                        summary = ro.optString("summary"),
+                    ),
+                )
+            }
+        }
+        val urlsArr = res.optJSONArray("reference_urls")
+        val outUrls = mutableListOf<String>()
+        if (urlsArr != null) {
+            for (i in 0 until urlsArr.length()) outUrls.add(urlsArr.optString(i))
+        }
+        return IdeaBriefResult(
+            brief = IdeaBrief(
+                title = obj.optString("title"),
+                platform = obj.optString("platform"),
+                format = obj.optString("format"),
+                aspectRatio = obj.optString("aspect_ratio", "9:16"),
+                duration = obj.optString("duration"),
+                style = obj.optString("style"),
+                points = points,
+                niche = obj.optString("niche"),
+                idea = obj.optString("idea", idea),
+                references = refs,
+                model = obj.optString("model"),
+            ),
+            suggestion = res.optString("suggestion"),
+            sameNicheProject = res.optString("same_niche_project"),
+            referenceUrls = outUrls,
+        )
+    }
+
+    fun acceptBrief(
+        brief: IdeaBrief,
+        projectId: String? = null,
+        projectName: String? = null,
+        niche: String = "",
+    ): JSONObject {
+        val refs = org.json.JSONArray()
+        brief.references.forEach { refs.put(JSONObject().put("url", it.url).put("title", it.title)) }
+        val payload = JSONObject().apply {
+            put("idea", brief.idea)
+            put("brief", brief.toJson())
+            put("niche", niche.ifBlank { brief.niche })
+            put("references", refs)
+            if (!projectId.isNullOrBlank()) put("project_id", projectId)
+            if (!projectName.isNullOrBlank()) put("project_name", projectName)
+        }
+        val res = StudioApiClient.postBlocking("/api/ideas/accept", payload, 60_000)
+        if (res.isOk) {
+            scope.launch { refreshProjects() }
+        }
+        return res.body
+    }
+
+    private fun IdeaBrief.toJson(): JSONObject = JSONObject().apply {
+        put("title", title)
+        put("platform", platform)
+        put("format", format)
+        put("aspect_ratio", aspectRatio)
+        put("duration", duration)
+        put("style", style)
+        put("niche", niche)
+        put("idea", idea)
+        val arr = org.json.JSONArray()
+        points.forEach { arr.put(it) }
+        put("points", arr)
+    }
+
+    fun refreshAgents(): AgentHubState {
+        _agents.value = _agents.value.copy(loading = true, error = null)
+        val res = StudioApiClient.getBlocking("/api/agents", 60_000)
+        val arr = res.optJSONArray("agents")
+        if (arr == null) {
+            val next = _agents.value.copy(
+                loading = false,
+                error = res.error.ifBlank { "Agent Hub tidak dapat dimuat" },
+            )
+            _agents.value = next
+            return next
+        }
+        val list = mutableListOf<AgentInfo>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val modelsArr = obj.optJSONArray("models")
+            val models = mutableListOf<AgentModel>()
+            if (modelsArr != null) {
+                for (m in 0 until modelsArr.length()) {
+                    val mo = modelsArr.optJSONObject(m) ?: continue
+                    models.add(AgentModel(mo.optString("id"), mo.optString("label", mo.optString("id"))))
+                }
+            }
+            val quota = obj.optJSONObject("quota")
+            list.add(
+                AgentInfo(
+                    id = obj.optString("id"),
+                    name = obj.optString("name", obj.optString("id")),
+                    ready = obj.optBoolean("ready", false),
+                    models = models,
+                    quotaLabel = quota?.optString("label").orEmpty(),
+                    quotaRemaining = if (quota != null && !quota.isNull("remaining")) quota.optInt("remaining") else null,
+                ),
+            )
+        }
+        val next = AgentHubState(
+            agents = list,
+            loading = false,
+            error = null,
+            lastSync = res.optString("last_sync"),
+        )
+        _agents.value = next
+        return next
+    }
+
+    fun loadAgentSelection(project: String): Pair<String, String> {
+        val res = StudioApiClient.getBlocking("/api/projects/$project/agent")
+        val sel = res.optJSONObject("selection") ?: return "auto" to ""
+        return sel.optString("agent", "auto") to sel.optString("model")
+    }
+
+    fun saveAgentSelection(project: String, agent: String, model: String): JSONObject {
+        val res = StudioApiClient.postBlocking(
+            "/api/projects/$project/agent",
+            JSONObject().put("agent", agent).put("model", model),
+        )
+        return res.body
+    }
+
+    fun testModel(provider: String, model: String = ""): TestModelResult {
+        val res = StudioApiClient.postBlocking(
+            "/api/settings/providers/test-model",
+            JSONObject().put("provider", provider).put("model", model),
+            60_000,
+        )
+        return TestModelResult(
+            ok = res.body.optBoolean("ok", false),
+            provider = res.body.optString("provider", provider),
+            requestedModel = res.body.optString("requested_model", model),
+            reportedModel = res.body.optString("model"),
+            latencyMs = res.body.optLong("latency_ms", 0L),
+            resultText = res.body.optString("reply"),
+            error = res.body.optString("error"),
+        )
+    }
+
+    /** Ringkasan DNA yang sudah di-cache untuk satu tautan (tanpa unduh ulang). */
+    fun cachedReference(url: String): ReferenceItem? {
+        val res = StudioApiClient.getBlocking(
+            "/api/references/cache?url=${java.net.URLEncoder.encode(url, "UTF-8")}",
+        )
+        if (!res.body.optBoolean("cached", false)) return null
+        val dna = res.optJSONObject("dna") ?: return null
+        return ReferenceItem(
+            url = url,
+            title = dna.optString("title", url),
+            summary = res.optString("summary"),
+        )
+    }
+
+    fun startReferenceJob(urls: List<String>, project: String = "", aspectRatio: String = "9:16"): String {
+        val arr = org.json.JSONArray()
+        urls.forEach { arr.put(it) }
+        val res = StudioApiClient.postBlocking(
+            "/api/references/resolve",
+            JSONObject().put("urls", arr).put("project", project).put("aspect_ratio", aspectRatio),
+        )
+        return res.optString("job_id")
+    }
+
+    suspend fun awaitReferenceJob(
+        jobId: String,
+        timeoutMs: Long = 45_000L,
+        onProgress: (ReferenceJobState) -> Unit = {},
+    ): ReferenceJobState = withContext(Dispatchers.IO) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last = ReferenceJobState(jobId, "running")
+        while (System.currentTimeMillis() < deadline) {
+            val res = StudioApiClient.getBlocking("/api/references/$jobId")
+            val state = res.optString("state", "running")
+            val items = mutableListOf<ReferenceItem>()
+            val results = res.optJSONArray("results")
+            if (results != null) {
+                for (i in 0 until results.length()) {
+                    val ro = results.optJSONObject(i) ?: continue
+                    val dna = ro.optJSONObject("dna")
+                    items.add(
+                        ReferenceItem(
+                            url = ro.optString("url"),
+                            title = dna?.optString("title").orEmpty().ifBlank { ro.optString("url") },
+                            summary = ro.optString("summary"),
+                        ),
+                    )
+                }
+            }
+            val errors = mutableListOf<String>()
+            var canUpdate = false
+            val errArr = res.optJSONArray("errors")
+            if (errArr != null) {
+                for (i in 0 until errArr.length()) {
+                    val eo = errArr.optJSONObject(i) ?: continue
+                    errors.add(eo.optString("error"))
+                    if (eo.optBoolean("can_update_ytdlp", false)) canUpdate = true
+                }
+            }
+            last = ReferenceJobState(jobId, state, items, errors, canUpdate)
+            onProgress(last)
+            if (state in listOf("done", "error", "cancelled")) return@withContext last
+            delay(700)
+        }
+        last.copy(state = "timeout")
+    }
+
+    fun cancelReferenceJob(jobId: String) {
+        if (jobId.isBlank()) return
+        scope.launch {
+            StudioApiClient.postBlocking("/api/references/$jobId/cancel", JSONObject())
+        }
+    }
+
+    fun updateYtdlp(): JSONObject =
+        StudioApiClient.postBlocking("/media/update-ytdlp", JSONObject(), 120_000).body
+
+    // ── Draf lokal ───────────────────────────────────────────────────────────
+
+    fun addDraft(text: String, urls: List<String> = emptyList(), projectHint: String = ""): IdeaDraft {
+        val draft = IdeaDraft(
+            id = "draft_${System.currentTimeMillis()}",
+            text = text.trim(),
+            urls = urls,
+            projectHint = projectHint,
+        )
+        _drafts.value = _drafts.value + draft
+        return draft
+    }
+
+    fun removeDraft(id: String) {
+        _drafts.value = _drafts.value.filterNot { it.id == id }
+    }
+
+    fun dismissDraft(id: String) = removeDraft(id)
+}

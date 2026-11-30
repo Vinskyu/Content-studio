@@ -12,14 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.runtime.StudioForegroundService
-import com.contentstudio.app.ui.screens.AuthScreen
 import com.contentstudio.app.ui.screens.MainStudioScreen
-import com.contentstudio.app.ui.screens.SetupScreen
 import com.contentstudio.app.ui.theme.BgDark
 import com.contentstudio.app.ui.theme.ContentStudioTheme
 
@@ -34,23 +30,18 @@ class MainActivity : ComponentActivity() {
 
         requestNotificationPermissionIfNeeded()
         startRuntimeService()
-        LinuxRuntimeManager.startSetup(applicationContext)
+        // Runtime & agen disiapkan di latar. Layar utama tampil seketika dari
+        // data lokal dan tidak pernah menunggu proses ini selesai.
+        LinuxRuntimeManager.prepareAgentHub(applicationContext)
 
         setContent {
             ContentStudioTheme {
-                val isReady by LinuxRuntimeManager.isReady.collectAsState()
-                val isLoggedIn by LinuxRuntimeManager.isLoggedIn.collectAsState()
-
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(BgDark)
                 ) {
-                    when {
-                        !isReady -> SetupScreen()
-                        !isLoggedIn -> AuthScreen()
-                        else -> MainStudioScreen()
-                    }
+                    MainStudioScreen()
                 }
             }
         }

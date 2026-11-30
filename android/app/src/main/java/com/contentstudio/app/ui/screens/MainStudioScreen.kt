@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,7 +48,6 @@ import com.contentstudio.app.ui.theme.StudioDesignSystem
 private val DS = StudioDesignSystem
 
 enum class StudioTab(val label: String) {
-    CHAT("Chat"),
     PROJECTS("Proyek"),
     GALLERY("Galeri"),
 }
@@ -58,12 +56,20 @@ enum class StudioTab(val label: String) {
 sealed interface StudioNavState {
     data class Tab(val tab: StudioTab) : StudioNavState
     data class Project(val name: String) : StudioNavState
+    data class BranchChat(val project: String, val branch: String) : StudioNavState
+    data class IdeaThread(
+        val idea: String,
+        val urls: List<String> = emptyList(),
+        val projectHint: String = "",
+        val niche: String = "",
+        val draftId: String = "",
+    ) : StudioNavState
     data class Script(val name: String) : StudioNavState
     data class Scenes(val name: String) : StudioNavState
     data class Assets(val name: String) : StudioNavState
     data class Render(val name: String) : StudioNavState
     data class Voiceover(val name: String) : StudioNavState
-    data class Folder(val project: String) : StudioNavState
+    data class Folder(val project: String, val branch: String) : StudioNavState
     data class Preview(
         val workspace: String,
         val path: String,
@@ -78,13 +84,14 @@ sealed interface StudioNavState {
 @Composable
 fun MainStudioScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val stack = remember { mutableStateListOf<StudioNavState>(StudioNavState.Tab(StudioTab.CHAT)) }
+    val stack = remember { mutableStateListOf<StudioNavState>(StudioNavState.Tab(StudioTab.PROJECTS)) }
     var lastBackPressMs by remember { mutableStateOf(0L) }
     val activeWorkspace by LinuxRuntimeManager.activeWorkspace.collectAsState()
 
     LaunchedEffect(Unit) {
         ChatController.ensureInitialized()
         com.contentstudio.app.runtime.StudioRepository.bootstrap()
+        com.contentstudio.app.runtime.StudioProjectsRepository.refreshProjects()
     }
 
     fun open(state: StudioNavState) {
@@ -96,9 +103,9 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         stack.add(StudioNavState.Tab(tab))
     }
 
-    fun openChatFor(project: String) {
-        LinuxRuntimeManager.setActiveWorkspace(project)
-        openTab(StudioTab.CHAT)
+    fun openBranch(project: String, branch: String) {
+        LinuxRuntimeManager.setActiveWorkspace(branch)
+        open(StudioNavState.BranchChat(project, branch))
     }
 
     fun openStage(stage: StudioStage, project: String) {
@@ -116,8 +123,6 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     BackHandler {
         when {
             stack.size > 1 -> stack.removeAt(stack.lastIndex)
-            stack.last() is StudioNavState.Tab && (stack.last() as StudioNavState.Tab).tab != StudioTab.CHAT ->
-                openTab(StudioTab.CHAT)
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
@@ -143,28 +148,54 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         ) { state ->
             when (state) {
                 is StudioNavState.Tab -> when (state.tab) {
-                    StudioTab.CHAT -> ChatScreen(
-                        onSelectTab = { openTab(it) },
-                        onOpenSettings = { open(StudioNavState.Settings) },
-                        onOpenStage = { stage, project -> openStage(stage, project) },
-                    )
                     StudioTab.PROJECTS -> ProjectsScreen(
                         onSelectTab = { openTab(it) },
                         onOpenSettings = { open(StudioNavState.Settings) },
-                        onOpenProject = { open(StudioNavState.Project(it)) },
+                        onOpenProject = { project, branch, branchCount ->
+                            if (branchCount <= 1) {
+                                openBranch(project, branch.ifBlank { project })
+                            } else {
+                                open(StudioNavState.Project(project))
+                            }
+                        },
+                        onOpenIdea = { idea, urls, project, draftId ->
+                            open(StudioNavState.IdeaThread(idea, urls, project, draftId = draftId))
+                        },
                     )
                     StudioTab.GALLERY -> GalleryScreen(
                         onSelectTab = { openTab(it) },
                         onOpenSettings = { open(StudioNavState.Settings) },
-                        onOpenFolder = { open(StudioNavState.Folder(it)) },
+                        onOpenProject = { project, branch ->
+                            open(StudioNavState.Folder(project, branch))
+                        },
                     )
                 }
 
-                is StudioNavState.Project -> ProjectDetailScreen(
-                    workspace = state.name,
+                is StudioNavState.Project -> ProjectScreen(
+                    project = state.name,
                     onBack = { stack.removeAt(stack.lastIndex) },
-                    onOpenChat = { openChatFor(state.name) },
-                    onOpenStage = { stage -> openStage(stage, state.name) },
+                    onOpenBranch = { branch -> openBranch(state.name, branch) },
+                    onOpenIdea = { idea, urls ->
+                        open(StudioNavState.IdeaThread(idea, urls, state.name))
+                    },
+                )
+
+                is StudioNavState.BranchChat -> ProjectChatScreen(
+                    project = state.project,
+                    branch = state.branch,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenStage = { stage -> openStage(stage, state.branch) },
+                    onOpenAgentPicker = { open(StudioNavState.Project(state.project)) },
+                )
+
+                is StudioNavState.IdeaThread -> IdeaThreadScreen(
+                    initialIdea = state.idea,
+                    initialUrls = state.urls,
+                    projectHint = state.projectHint,
+                    niche = state.niche,
+                    draftId = state.draftId,
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenBranch = { project, branch -> openBranch(project, branch) },
                 )
 
                 is StudioNavState.Script -> ScriptScreen(
@@ -200,9 +231,18 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
 
                 is StudioNavState.Folder -> GalleryFolderScreen(
                     project = state.project,
+                    branch = state.branch,
                     onBack = { stack.removeAt(stack.lastIndex) },
+                    onOpenBranch = { project, branch ->
+                        open(StudioNavState.Folder(project, branch))
+                    },
                     onPreview = { path, fullPath, isVideo ->
-                        open(StudioNavState.Preview(state.project, path, fullPath, isVideo))
+                        open(StudioNavState.Preview(
+                            state.branch.ifBlank { state.project },
+                            path,
+                            fullPath,
+                            isVideo,
+                        ))
                     },
                 )
 
@@ -221,10 +261,12 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     onOpenExtensions = { open(StudioNavState.Extensions) },
                     onOpenVoiceover = {
                         open(
-                            StudioNavState.Voiceover(activeWorkspace.ifBlank {
-                                com.contentstudio.app.runtime.StudioRepository.workspaces.value
-                                    .firstOrNull()?.name.orEmpty()
-                            }),
+                            StudioNavState.Voiceover(
+                                activeWorkspace.ifBlank {
+                                    com.contentstudio.app.runtime.StudioRepository.workspaces.value
+                                        .firstOrNull()?.name.orEmpty()
+                                },
+                            ),
                         )
                     },
                 )
@@ -242,17 +284,14 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
 }
 
 /**
- * Bar atas bersama untuk tiga tab utama: judul, pemilih model (khusus Chat),
- * tab Chat | Proyek | Galeri, dan ikon Pengaturan.
+ * Bar atas bersama: satu baris tab Proyek | Galeri dan ikon Pengaturan.
+ * Tidak ada judul ganda.
  */
 @Composable
 internal fun StudioTabHeader(
-    title: String,
     selectedTab: StudioTab,
     onSelectTab: (StudioTab) -> Unit,
     onOpenSettings: () -> Unit,
-    modelLabel: String? = null,
-    onOpenModel: (() -> Unit)? = null,
     action: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth().background(DS.BgCanvas)) {
@@ -261,53 +300,6 @@ internal fun StudioTabHeader(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .height(DS.TopBarHeight)
-                .padding(horizontal = DS.Space16),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DS.Space8),
-        ) {
-            Text(
-                text = title,
-                style = DS.TypeTitle,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (modelLabel != null && onOpenModel != null) {
-                Row(
-                    modifier = Modifier
-                        .clip(DS.ShapeButton)
-                        .background(DS.BgSurface)
-                        .clickable(onClick = onOpenModel)
-                        .padding(horizontal = DS.Space10, vertical = DS.Space6),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DS.Space2),
-                ) {
-                    Text(
-                        text = modelLabel,
-                        style = DS.TypeMeta,
-                        color = DS.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.ExpandMore,
-                        contentDescription = "Pilih model",
-                        tint = DS.TextMuted,
-                        modifier = Modifier.size(DS.IconSizeSmall),
-                    )
-                }
-            }
-            if (action != null) action()
-            StudioIconButton(
-                icon = Icons.Outlined.Settings,
-                contentDescription = "Pengaturan",
-                onClick = onOpenSettings,
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(DS.TabStripHeight)
                 .padding(horizontal = DS.Space16),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DS.Space20),
@@ -334,6 +326,13 @@ internal fun StudioTabHeader(
                     )
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
+            if (action != null) action()
+            StudioIconButton(
+                icon = Icons.Outlined.Settings,
+                contentDescription = "Pengaturan",
+                onClick = onOpenSettings,
+            )
         }
         StudioHeaderDivider()
     }

@@ -65,6 +65,7 @@ fun AssetsScreen(
     var assets by remember { mutableStateOf<List<StudioMediaFile>>(emptyList()) }
     var scenes by remember { mutableStateOf<List<StudioScene>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    var references by remember { mutableStateOf<List<com.contentstudio.app.ui.components.StudioReference>>(emptyList()) }
     var assigning by remember { mutableStateOf<StudioMediaFile?>(null) }
     var resolving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -78,6 +79,7 @@ fun AssetsScreen(
             val project = withContext(Dispatchers.IO) { loadStudioProject(workspace) }
             assets = media
             scenes = project.scenes
+            references = project.references
             loaded = true
         }
     }
@@ -118,6 +120,20 @@ fun AssetsScreen(
             },
         )
         StudioRowDivider()
+        if (references.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = DS.Space16, vertical = DS.Space8)) {
+                Text(text = "REFERENSI", style = DS.TypeLabel, color = DS.TextSecondary)
+                references.forEach { ref ->
+                    Text(
+                        text = "${ref.title.ifBlank { ref.url }}${if (ref.summary.isBlank()) "" else " · ${ref.summary}"}",
+                        style = DS.TypeMeta,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            StudioRowDivider()
+        }
         if (resolving) StudioActionProgress()
         if (error != null) StudioInlineMessage(text = error.orEmpty())
         if (keyError != null) StudioKeyError(

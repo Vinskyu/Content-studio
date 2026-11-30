@@ -104,6 +104,14 @@ object StudioApiClient {
     fun deleteBlocking(path: String, timeoutMs: Int = 45_000): StudioApiResponse =
         execute("DELETE", path, null, timeoutMs)
 
+    /** DELETE dengan body JSON (untuk konfirmasi hapus berisi jumlah). */
+    fun requestBlocking(
+        method: String,
+        path: String,
+        payload: JSONObject? = null,
+        timeoutMs: Int = 45_000,
+    ): StudioApiResponse = execute(method, path, payload?.toString(), timeoutMs)
+
     // ── Suspend (dipakai langsung dari Composable/ViewModel) ─────────────────
 
     suspend fun get(path: String, timeoutMs: Int = 25_000): StudioApiResponse =

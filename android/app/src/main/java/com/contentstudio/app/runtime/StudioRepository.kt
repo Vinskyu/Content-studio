@@ -264,6 +264,7 @@ object StudioRepository {
             val name = obj.optString("name", "")
             if (name.isBlank()) continue
             val proj = obj.optJSONObject("project")
+            val progress = obj.optJSONObject("progress")
             list.add(
                 WorkspaceSummary(
                     name = name,
@@ -273,6 +274,14 @@ object StudioRepository {
                     channelId = proj?.optString("channel_id", "").orEmpty(),
                     aspectRatio = proj?.optString("aspect_ratio", "9:16") ?: "9:16",
                     stage = proj?.optString("stage", "script") ?: "script",
+                    parent = obj.optString("parent", ""),
+                    niche = obj.optString("niche", ""),
+                    isProject = obj.optBoolean("is_project", true),
+                    isBranch = obj.optBoolean("is_branch", false),
+                    legacy = !obj.optBoolean("is_project_record", false),
+                    branchCount = obj.optInt("branch_count", 1),
+                    progressLabel = progress?.optString("label") ?: "Naskah · 1 dari 5",
+                    progressDone = progress?.optInt("done", 0) ?: 0,
                 ),
             )
         }

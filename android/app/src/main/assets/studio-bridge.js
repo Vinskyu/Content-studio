@@ -1197,6 +1197,216 @@ function copyLibraryAssetToWorkspace(category, fileName, wsName, targetDir = nul
   };
 }
 
+// ── Model Proyek / Cabang (V4.0) ──────────────────────────────────────────────
+// Proyek = folder workspaces/<proyek> dengan project.json {"type":"project"}.
+// Cabang = workspace biasa (workspaces/<proyek>__<cabang>) dengan field parent.
+// Workspace lama tanpa parent tetap sah: diperlakukan sebagai Proyek dengan
+// satu Cabang bernama sama, tanpa memindahkan atau menghapus data apa pun.
+
+const STAGE_ORDER = ['script', 'scenes', 'assets', 'voice', 'render'];
+const STAGE_LABELS = { script: 'Naskah', scenes: 'Scene', assets: 'Bahan', voice: 'Voiceover', render: 'Render' };
+
+function slugifyName(raw) {
+  return String(raw || '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+function branchWorkspaceName(projectName, branchName) {
+  const p = slugifyName(projectName);
+  const b = slugifyName(branchName);
+  if (!p || !b) throw new Error('Nama proyek atau cabang tidak valid');
+  return `${p}__${b}`;
+}
+
+function readWorkspaceRaw(wsName) {
+  const clean = path.basename(String(wsName || ''));
+  const wsPath = path.join(WORKSPACES_DIR, clean);
+  if (!clean || !fs.existsSync(wsPath) || !fs.statSync(wsPath).isDirectory()) return null;
+  const projPath = path.join(wsPath, 'project.json');
+  let project = {};
+  if (fs.existsSync(projPath)) {
+    try { project = JSON.parse(fs.readFileSync(projPath, 'utf8')) || {}; } catch (_) { project = {}; }
+  }
+  return { name: clean, path: wsPath, project };
+}
+
+function projectProgress(project) {
+  const p = project || {};
+  const doneFlags = {
+    script: Boolean(p.script_done) || Boolean(p.script && String(p.script).trim()),
+    scenes: Array.isArray(p.scenes) && p.scenes.length > 0,
+    assets: Array.isArray(p.scenes) && p.scenes.some((s) => s && (s.visual || s.visual_file || s.source_type === 'graphic')),
+    voice: Boolean((p.audio || {}).vo_file),
+    render: Boolean(p.output_file),
+  };
+  // Proyek yang sudah maju melewati sebuah tahap dianggap menyelesaikannya.
+  const currentIdx = Math.max(0, STAGE_ORDER.indexOf(p.stage || 'script'));
+  for (let i = 0; i < currentIdx; i++) doneFlags[STAGE_ORDER[i]] = true;
+  const done = STAGE_ORDER.filter((k) => doneFlags[k]).length;
+  const stage = p.stage || 'script';
+  const stageIdx = Math.max(0, STAGE_ORDER.indexOf(stage));
+  return {
+    stage,
+    stage_label: STAGE_LABELS[stage] || 'Naskah',
+    done,
+    total: 5,
+    label: `${STAGE_LABELS[stage] || 'Naskah'} · ${stageIdx + 1} dari 5`,
+  };
+}
+
+function normalizeNiche(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function readProjectRecord(projectName) {
+  const raw = readWorkspaceRaw(projectName);
+  if (!raw) return null;
+  return raw;
+}
+
+function listBranchesOf(projectName) {
+  const raw = readWorkspaceRaw(projectName);
+  if (!raw) return [];
+  const isRecord = raw.project && raw.project.type === 'project';
+  if (!isRecord) {
+    // Workspace lama: cabang tunggal dengan nama sama.
+    return [{
+      workspace: raw.name,
+      branch: raw.name,
+      parent: raw.name,
+      niche: raw.project.niche || '',
+      legacy: true,
+      project: raw.project,
+    }];
+  }
+  const branches = [];
+  let entries = [];
+  try { entries = fs.readdirSync(WORKSPACES_DIR, { withFileTypes: true }); } catch (_) {}
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue;
+    const child = readWorkspaceRaw(ent.name);
+    if (!child) continue;
+    if (String(child.project.parent || '') !== raw.name) continue;
+    branches.push({
+      workspace: child.name,
+      branch: child.project.branch || child.name,
+      parent: raw.name,
+      niche: child.project.niche || raw.project.niche || '',
+      legacy: false,
+      project: child.project,
+    });
+  }
+  branches.sort((a, b) => String(a.branch).localeCompare(String(b.branch)));
+  return branches;
+}
+
+function ensureProjectRecord(projectName, opts = {}) {
+  const clean = slugifyName(projectName);
+  if (!clean) throw new Error('Nama proyek tidak valid');
+  const wsPath = path.join(WORKSPACES_DIR, clean);
+  fs.mkdirSync(wsPath, { recursive: true });
+  const projPath = path.join(wsPath, 'project.json');
+  let current = {};
+  if (fs.existsSync(projPath)) {
+    try { current = JSON.parse(fs.readFileSync(projPath, 'utf8')) || {}; } catch (_) { current = {}; }
+  }
+  const merged = {
+    version: 1,
+    type: 'project',
+    name: clean,
+    niche: opts.niche !== undefined ? String(opts.niche || '') : String(current.niche || ''),
+    rules: opts.rules !== undefined ? String(opts.rules || '') : String(current.rules || ''),
+    references: Array.isArray(opts.references) ? opts.references : (current.references || []),
+    agent_selection: opts.agent_selection || current.agent_selection || { agent: 'auto', model: '' },
+    updated_at: new Date().toISOString(),
+    ...current,
+    type: 'project',
+    name: clean,
+  };
+  if (opts.niche !== undefined) merged.niche = String(opts.niche || '');
+  if (opts.rules !== undefined) merged.rules = String(opts.rules || '');
+  fs.writeFileSync(projPath, JSON.stringify(merged, null, 2));
+  return { name: clean, path: wsPath, project: merged };
+}
+
+function createBranch(projectName, branchName, opts = {}) {
+  const parentRaw = readWorkspaceRaw(projectName);
+  if (!parentRaw) throw new Error(`Proyek "${projectName}" tidak ditemukan`);
+  const isRecord = parentRaw.project && parentRaw.project.type === 'project';
+  if (!isRecord) {
+    throw new Error(`"${projectName}" adalah workspace lama tanpa Proyek induk; ubah dulu atau buat proyek baru`);
+  }
+  const parent = parentRaw.project;
+  const cleanBranch = slugifyName(branchName || 'Cabang 1');
+  if (!cleanBranch) throw new Error('Nama cabang tidak valid');
+  const wsName = branchWorkspaceName(parentRaw.name, cleanBranch);
+  const wsPath = path.join(WORKSPACES_DIR, wsName);
+  if (fs.existsSync(wsPath)) throw new Error(`Cabang "${cleanBranch}" sudah ada di proyek ini`);
+
+  for (const sub of ['scripts', 'assets', 'audio', 'renders', 'output']) {
+    fs.mkdirSync(path.join(wsPath, sub), { recursive: true });
+  }
+
+  const project = {
+    version: 1,
+    name: wsName,
+    project_id: parentRaw.name,
+    cabang_id: wsName,
+    parent: parentRaw.name,
+    branch: cleanBranch,
+    niche: opts.niche !== undefined ? String(opts.niche || '') : String(parent.niche || ''),
+    rules: opts.rules !== undefined ? String(opts.rules || '') : String(parent.rules || ''),
+    references: opts.inherit_references === false ? [] : (parent.references || []),
+    aspect_ratio: opts.aspect_ratio || '9:16',
+    stage: 'script',
+    scenes: [],
+    audio: { vo_file: null, bgm_file: null, bgm_volume: 0.18 },
+    output_file: null,
+    agent_selection: opts.agent_selection || parent.agent_selection || { agent: 'auto', model: '' },
+    brief: opts.brief || null,
+    updated_at: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(wsPath, 'project.json'), JSON.stringify(project, null, 2));
+  return { name: wsName, path: wsPath, project };
+}
+
+function projectSummaryFor(projectName) {
+  const raw = readWorkspaceRaw(projectName);
+  if (!raw) return null;
+  const isRecord = raw.project && raw.project.type === 'project';
+  if (!isRecord) {
+    const progress = projectProgress(raw.project);
+    return {
+      name: raw.name,
+      project_id: raw.name,
+      is_project: true,
+      legacy: true,
+      niche: raw.project.niche || '',
+      rules: raw.project.rules || '',
+      references: raw.project.references || [],
+      branch_count: 1,
+      branches: [{ workspace: raw.name, branch: raw.name }],
+      progress,
+      project: raw.project,
+    };
+  }
+  const branches = listBranchesOf(raw.name);
+  const progresses = branches.map((b) => projectProgress(b.project));
+  const best = progresses.sort((a, b) => b.done - a.done)[0] || projectProgress({});
+  return {
+    name: raw.name,
+    project_id: raw.name,
+    is_project: true,
+    legacy: false,
+    niche: raw.project.niche || '',
+    rules: raw.project.rules || '',
+    references: raw.project.references || [],
+    branch_count: branches.length,
+    branches: branches.map((b) => ({ workspace: b.workspace, branch: b.branch })),
+    progress: best,
+    project: raw.project,
+  };
+}
+
 function listWorkspaces() {
   fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
   const entries = fs.readdirSync(WORKSPACES_DIR, { withFileTypes: true });
@@ -1221,11 +1431,24 @@ function listWorkspaces() {
       }
     } catch (_) {}
 
+    const isBranch = Boolean(project && project.parent);
+    const isRecord = Boolean(project && project.type === 'project');
+    let summary = null;
+    try { summary = projectSummaryFor(wsName); } catch (_) { summary = null; }
     list.push({
       name: wsName,
       path: wsPath,
       files_count: count,
       updated_at: Math.max(dirMtime, latestMtime),
+      parent: (project && project.parent) || null,
+      project_id: isBranch ? project.parent : wsName,
+      cabang_id: isBranch ? wsName : wsName,
+      niche: (project && project.niche) || '',
+      is_project: Boolean(summary && summary.is_project),
+      is_branch: isBranch,
+      is_project_record: isRecord,
+      branch_count: summary ? summary.branch_count : 1,
+      progress: summary ? summary.progress : projectProgress(project || {}),
       project: project || {
         version: 1,
         name: wsName,
@@ -1299,10 +1522,25 @@ function createWorkspace(rawName, channelId = null) {
   };
 }
 
-function deleteWorkspace(rawName) {
+function deleteWorkspace(rawName, options = {}) {
   const cleanName = path.basename(String(rawName || '')).trim();
   if (!cleanName || cleanName === '.' || cleanName === '..') {
     throw new Error('Nama workspace tidak valid');
+  }
+  const target = readWorkspaceRaw(cleanName);
+  if (target && target.project && target.project.type === 'project') {
+    const branches = listBranchesOf(cleanName);
+    if (!options.include_branches) {
+      const err = new Error(`Proyek "${cleanName}" berisi ${branches.length} cabang. Konfirmasi jumlah isi sebelum menghapus.`);
+      err.code = 'confirmation_required';
+      err.branches = branches.map((b) => ({ workspace: b.workspace, branch: b.branch }));
+      err.branch_count = branches.length;
+      throw err;
+    }
+    for (const b of branches) {
+      const branchPath = path.join(WORKSPACES_DIR, b.workspace);
+      try { fs.rmSync(branchPath, { recursive: true, force: true }); } catch (_) {}
+    }
   }
   const wsPath = path.resolve(WORKSPACES_DIR, cleanName);
   const baseWsDir = path.resolve(WORKSPACES_DIR);
@@ -1580,14 +1818,16 @@ function resolveSafeMediaPath(relPath) {
   return null;
 }
 
-function buildGalleryTree() {
+function scanBranchMedia(branchDir) {
   const MEDIA_EXTS = new Set(['.mp4', '.mov', '.mkv', '.jpg', '.jpeg', '.png', '.webp', '.mp3', '.wav', '.m4a']);
   const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv']);
   const AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a']);
   const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
-  const JUNK_DIRS = new Set(['_attachments', 'cache', 'tmp', 'temp', 'segments', 'contact_sheet', '.git', '__pycache__']);
+  const JUNK_DIRS = new Set(['_attachments', 'cache', 'tmp', 'temp', 'segments', 'contact_sheet', '.git', '__pycache__', 'references', 'thumbs']);
   const RAW_SUBDIRS = new Set(['assets', 'raw', 'clips', 'audio', 'images']);
   const FINISHED_SUBDIRS = new Set(['output', 'exports', 'final', 'renders']);
+  const finished = [];
+  const raw = [];
 
   function getMediaType(ext) {
     if (VIDEO_EXTS.has(ext)) return 'video';
@@ -1598,116 +1838,159 @@ function buildGalleryTree() {
 
   function isJunkFile(fname) {
     const lower = fname.toLowerCase();
-    if (lower.startsWith('seg_') || lower.startsWith('temp_') || lower.startsWith('thumb_') || lower.startsWith('preview_tmp') || lower.startsWith('.')) {
-      return true;
-    }
-    const ext = path.extname(lower);
-    if (!MEDIA_EXTS.has(ext)) return true;
-    return false;
+    if (lower.startsWith('seg_') || lower.startsWith('temp_') || lower.startsWith('thumb_') ||
+        lower.startsWith('preview_tmp') || lower.startsWith('.')) return true;
+    return !MEDIA_EXTS.has(path.extname(lower));
   }
 
-  const projects = [];
-
-  if (fs.existsSync(WORKSPACES_DIR)) {
-    let wsEntries = [];
-    try { wsEntries = fs.readdirSync(WORKSPACES_DIR, { withFileTypes: true }); } catch (_) {}
-    for (const we of wsEntries) {
-      if (!we.isDirectory()) continue;
-      if (we.name.startsWith('.') || we.name === '_attachments') continue;
-      const projFolder = we.name;
-      const projDir = path.join(WORKSPACES_DIR, projFolder);
-
-      let projTitle = projFolder;
-      const projJsonPath = path.join(projDir, 'project.json');
-      let updatedAt = 0;
-      if (fs.existsSync(projJsonPath)) {
-        try {
-          const pj = JSON.parse(fs.readFileSync(projJsonPath, 'utf8'));
-          projTitle = pj.title || pj.name || projFolder;
-          updatedAt = pj.updated_at || pj.updatedAt || 0;
-        } catch (_) {}
-      }
-      try {
-        const stat = fs.statSync(projDir);
-        if (!updatedAt) updatedAt = stat.mtimeMs;
-      } catch (_) {}
-
-      const finished = [];
-      const raw = [];
-
-      function scanDir(dir, relPath) {
-        let entries = [];
-        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
-        for (const ent of entries) {
-          if (ent.name.startsWith('.')) continue;
-          const full = path.join(dir, ent.name);
-          const entRel = relPath ? `${relPath}/${ent.name}` : ent.name;
-          if (ent.isDirectory()) {
-            const dirLower = ent.name.toLowerCase();
-            if (JUNK_DIRS.has(dirLower)) continue;
-            scanDir(full, entRel);
-          } else if (ent.isFile()) {
-            if (isJunkFile(ent.name)) continue;
-            const ext = path.extname(ent.name).toLowerCase();
-            const type = getMediaType(ext);
-            if (!type) continue;
-            let stat;
-            try { stat = fs.statSync(full); } catch (_) { continue; }
-            const relToStudio = path.relative(CONTENT_STUDIO_DIR, full).replace(/\\/g, '/');
-            const streamUrl = `/api/media/stream?path=${encodeURIComponent(relToStudio)}`;
-            const thumbUrl = type === 'video'
-              ? `/api/media/thumb?path=${encodeURIComponent(relToStudio)}`
-              : (type === 'image' ? streamUrl : '');
-
-            const item = {
-              id: crypto.createHash('md5').update(full).digest('hex'),
-              name: ent.name,
-              path: relToStudio,
-              fullPath: full,
-              type,
-              size: stat.size,
-              modifiedAt: stat.mtimeMs,
-              streamUrl,
-              thumbUrl,
-            };
-
-            const topDir = entRel.includes('/') ? entRel.split('/')[0].toLowerCase() : '';
-            const isFinalNamed = ent.name.toLowerCase().startsWith('final') ||
-                                 ent.name.toLowerCase().startsWith('export_') ||
-                                 ent.name.toLowerCase().startsWith('render_') ||
-                                 ent.name.toLowerCase() === 'final.mp4';
-            if (FINISHED_SUBDIRS.has(topDir) || (!topDir && isFinalNamed && type === 'video')) {
-              finished.push(item);
-            } else {
-              raw.push(item);
-            }
-          }
+  function scanDir(dir, relPath) {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const ent of entries) {
+      if (ent.name.startsWith('.')) continue;
+      const full = path.join(dir, ent.name);
+      const entRel = relPath ? `${relPath}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        if (JUNK_DIRS.has(ent.name.toLowerCase())) continue;
+        scanDir(full, entRel);
+      } else if (ent.isFile()) {
+        if (isJunkFile(ent.name)) continue;
+        const ext = path.extname(ent.name).toLowerCase();
+        const type = getMediaType(ext);
+        if (!type) continue;
+        let stat;
+        try { stat = fs.statSync(full); } catch (_) { continue; }
+        const relToStudio = path.relative(CONTENT_STUDIO_DIR, full).replace(/\\/g, '/');
+        const streamUrl = `/api/media/stream?path=${encodeURIComponent(relToStudio)}`;
+        const thumbUrl = type === 'video'
+          ? `/api/media/thumb?path=${encodeURIComponent(relToStudio)}`
+          : (type === 'image' ? streamUrl : '');
+        const item = {
+          id: crypto.createHash('md5').update(full).digest('hex'),
+          name: ent.name,
+          path: relToStudio,
+          fullPath: full,
+          type,
+          size: stat.size,
+          modifiedAt: stat.mtimeMs,
+          streamUrl,
+          thumbUrl,
+        };
+        const topDir = entRel.includes('/') ? entRel.split('/')[0].toLowerCase() : '';
+        const isFinalNamed = ent.name.toLowerCase().startsWith('final') ||
+                             ent.name.toLowerCase().startsWith('export_') ||
+                             ent.name.toLowerCase().startsWith('render_');
+        if (FINISHED_SUBDIRS.has(topDir) || (!topDir && isFinalNamed && type === 'video')) {
+          finished.push(item);
+        } else {
+          raw.push(item);
         }
       }
-
-      scanDir(projDir, '');
-
-      finished.sort((a, b) => b.modifiedAt - a.modifiedAt);
-      raw.sort((a, b) => b.modifiedAt - a.modifiedAt);
-
-      const coverThumb = (finished[0] && finished[0].thumbUrl) ||
-                         (raw.find(r => r.thumbUrl) && raw.find(r => r.thumbUrl).thumbUrl) ||
-                         '';
-
-      projects.push({
-        projectId: projFolder,
-        projectName: projTitle,
-        updatedAt: updatedAt || Date.now(),
-        coverThumb,
-        finishedCount: finished.length,
-        rawCount: raw.length,
-        finished,
-        raw,
-      });
     }
   }
 
-  projects.sort((a, b) => b.updatedAt - a.updatedAt);
+  scanDir(branchDir, '');
+  finished.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  raw.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  return { finished, raw };
+}
+
+// Galeri berjenjang: Proyek -> Cabang -> (Hasil Jadi | Bahan Mentah).
+// Tidak pernah menggabungkan file antar cabang dalam satu daftar.
+function buildGalleryTree() {
+  const groups = new Map();
+
+  function ensureGroup(projectId, projectName, updatedAt, niche) {
+    if (!groups.has(projectId)) {
+      groups.set(projectId, {
+        projectId,
+        projectName: projectName || projectId,
+        niche: niche || '',
+        updatedAt: updatedAt || 0,
+        coverThumb: '',
+        finishedCount: 0,
+        rawCount: 0,
+        branches: [],
+      });
+    }
+    return groups.get(projectId);
+  }
+
+  if (fs.existsSync(WORKSPACES_DIR)) {
+    let entries = [];
+    try { entries = fs.readdirSync(WORKSPACES_DIR, { withFileTypes: true }); } catch (_) {}
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith('.') || ent.name === '_attachments') continue;
+      const raw = readWorkspaceRaw(ent.name);
+      if (!raw) continue;
+      const project = raw.project || {};
+      const isBranch = Boolean(project.parent);
+      const isRecord = project.type === 'project';
+      if (isRecord) {
+        ensureGroup(raw.name, project.name || raw.name, project.updated_at || 0, project.niche || '');
+        continue;
+      }
+      if (isBranch) {
+        const parentRaw = readWorkspaceRaw(project.parent);
+        const parentRecord = parentRaw ? parentRaw.project : {};
+        const group = ensureGroup(
+          project.parent,
+          parentRecord.name || project.parent,
+          project.updated_at || 0,
+          project.niche || parentRecord.niche || '',
+        );
+        const media = scanBranchMedia(raw.path);
+        const cover = (media.finished[0] && media.finished[0].thumbUrl) ||
+          (media.raw.find((r) => r.thumbUrl) || {}).thumbUrl || '';
+        group.branches.push({
+          branchId: raw.name,
+          branchName: project.branch || raw.name,
+          workspace: raw.name,
+          niche: project.niche || group.niche,
+          projectId: project.parent,
+          cabangId: raw.name,
+          finishedCount: media.finished.length,
+          rawCount: media.raw.length,
+          coverThumb: cover,
+          finished: media.finished,
+          raw: media.raw,
+        });
+        group.finishedCount += media.finished.length;
+        group.rawCount += media.raw.length;
+        if (!group.coverThumb) group.coverThumb = cover;
+        group.updatedAt = Math.max(group.updatedAt, project.updated_at ? new Date(project.updated_at).getTime() : 0);
+        continue;
+      }
+      // Workspace lama: satu Proyek dengan satu Cabang bernama sama.
+      const group = ensureGroup(raw.name, project.name || raw.name, project.updated_at || 0, project.niche || '');
+      const media = scanBranchMedia(raw.path);
+      const cover = (media.finished[0] && media.finished[0].thumbUrl) ||
+        (media.raw.find((r) => r.thumbUrl) || {}).thumbUrl || '';
+      group.branches.push({
+        branchId: raw.name,
+        branchName: raw.name,
+        workspace: raw.name,
+        niche: project.niche || '',
+        projectId: raw.name,
+        cabangId: raw.name,
+        legacy: true,
+        finishedCount: media.finished.length,
+        rawCount: media.raw.length,
+        coverThumb: cover,
+        finished: media.finished,
+        raw: media.raw,
+      });
+      group.finishedCount += media.finished.length;
+      group.rawCount += media.raw.length;
+      if (!group.coverThumb) group.coverThumb = cover;
+    }
+  }
+
+  let projects = Array.from(groups.values());
+  for (const p of projects) {
+    p.branches.sort((a, b) => String(a.branchName).localeCompare(String(b.branchName)));
+  }
+  projects.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
   const general = [];
   const libMediaDir = path.join(LIBRARY_DIR, 'media');
@@ -1723,14 +2006,14 @@ function buildGalleryTree() {
           if (['sessions'].includes(ent.name.toLowerCase())) continue;
           scanLib(full);
         } else if (ent.isFile()) {
-          if (isJunkFile(ent.name)) continue;
           const ext = path.extname(ent.name).toLowerCase();
-          const type = getMediaType(ext);
-          if (!type) continue;
+          if (!['.mp4', '.mov', '.mkv', '.jpg', '.jpeg', '.png', '.webp', '.mp3', '.wav', '.m4a'].includes(ext)) continue;
           let stat;
           try { stat = fs.statSync(full); } catch (_) { continue; }
           const relToStudio = path.relative(CONTENT_STUDIO_DIR, full).replace(/\\/g, '/');
           const streamUrl = `/api/media/stream?path=${encodeURIComponent(relToStudio)}`;
+          const type = ['.mp4', '.mov', '.mkv'].includes(ext) ? 'video'
+            : ['.mp3', '.wav', '.m4a'].includes(ext) ? 'audio' : 'image';
           const thumbUrl = type === 'video'
             ? `/api/media/thumb?path=${encodeURIComponent(relToStudio)}`
             : (type === 'image' ? streamUrl : '');
@@ -1759,33 +2042,41 @@ function handleMediaIndex(req, res, urlObj) {
   const tree = buildGalleryTree();
   const flat = [];
   for (const p of tree.projects) {
-    for (const f of p.finished) {
-      flat.push({
-        id: f.id,
-        name: f.name,
-        type: f.type,
-        category: 'render',
-        project: p.projectId,
-        relativePath: f.path,
-        sizeBytes: f.size,
-        updatedAt: f.modifiedAt,
-        streamUrl: f.streamUrl,
-        thumbUrl: f.thumbUrl,
-      });
-    }
-    for (const r of p.raw) {
-      flat.push({
-        id: r.id,
-        name: r.name,
-        type: r.type,
-        category: 'asset',
-        project: p.projectId,
-        relativePath: r.path,
-        sizeBytes: r.size,
-        updatedAt: r.modifiedAt,
-        streamUrl: r.streamUrl,
-        thumbUrl: r.thumbUrl,
-      });
+    for (const b of (p.branches || [])) {
+      for (const f of b.finished) {
+        flat.push({
+          id: f.id,
+          name: f.name,
+          type: f.type,
+          category: 'render',
+          project: p.projectId,
+          project_id: p.projectId,
+          cabang_id: b.cabangId || b.branchId,
+          branch: b.branchName,
+          relativePath: f.path,
+          sizeBytes: f.size,
+          updatedAt: f.modifiedAt,
+          streamUrl: f.streamUrl,
+          thumbUrl: f.thumbUrl,
+        });
+      }
+      for (const r of b.raw) {
+        flat.push({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          category: 'asset',
+          project: p.projectId,
+          project_id: p.projectId,
+          cabang_id: b.cabangId || b.branchId,
+          branch: b.branchName,
+          relativePath: r.path,
+          sizeBytes: r.size,
+          updatedAt: r.modifiedAt,
+          streamUrl: r.streamUrl,
+          thumbUrl: r.thumbUrl,
+        });
+      }
     }
   }
   for (const g of tree.general) {
@@ -3834,6 +4125,334 @@ function listMcpServers() {
   return mcpList;
 }
 
+
+// ── Ide, Brief, dan Penerimaan Proyek/Cabang (V4.0) ──────────────────────────
+
+const REFERENCE_URL_RE = /^https?:\/\/[^\s]+$/i;
+
+function sanitizeUrls(values) {
+  const raw = Array.isArray(values) ? values : String(values || '').split(/\s+/);
+  const out = [];
+  for (const value of raw) {
+    const url = String(value || '').trim();
+    if (!url) continue;
+    if (!REFERENCE_URL_RE.test(url)) continue;
+    if (!out.includes(url)) out.push(url);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+function detectPlatform(text) {
+  const t = String(text || '').toLowerCase();
+  if (t.includes('tiktok')) return 'TikTok';
+  if (t.includes('instagram') || t.includes('reels')) return 'Instagram Reels';
+  if (t.includes('youtube') || t.includes('shorts')) return 'YouTube Shorts';
+  return 'TikTok';
+}
+
+function buildIdeaBrief(idea, opts = {}) {
+  const text = String(idea || '').trim();
+  const words = text.split(/\s+/).filter(Boolean);
+  const title = words.slice(0, 9).join(' ') || 'Ide baru';
+  const platform = opts.platform || detectPlatform(text);
+  const longForm = /long|panjang|menit|podcast|bab/i.test(text) || words.length > 90;
+  const aspect = opts.aspect_ratio || (platform === 'YouTube Shorts' ? '9:16' : '9:16');
+  const duration = longForm ? '8-12 menit' : '45-60 detik';
+  const style = opts.style || (/vlog|daily|harian/i.test(text) ? 'Vlog personal, hangat' :
+    /edukasi|tips|cara|tutorial/i.test(text) ? 'Edukasi cepat, tegas' : 'Naratif sinematik');
+  const points = [];
+  const source = String(opts.points_hint || text);
+  const chunks = source.split(/[.;\n]/).map((x) => x.trim()).filter((x) => x.length > 3);
+  for (let i = 0; i < 3; i++) {
+    points.push(chunks[i] || ['Hook yang langsung menusuk', 'Bukti atau demo yang konkret', 'Ajakan aksi yang jelas'][i]);
+  }
+  return {
+    title: title.charAt(0).toUpperCase() + title.slice(1),
+    platform,
+    format: longForm ? 'long' : 'short',
+    aspect_ratio: aspect,
+    duration,
+    style,
+    points,
+    niche: String(opts.niche || '').trim(),
+    idea: text,
+    references: Array.isArray(opts.references) ? opts.references : [],
+    agent: opts.agent || 'auto',
+    model: opts.model || '',
+  };
+}
+
+function findProjectByNiche(niche) {
+  const target = normalizeNiche(niche);
+  if (!target) return '';
+  for (const ws of listWorkspaces()) {
+    if (!ws.is_project) continue;
+    if (normalizeNiche(ws.niche) === target) return ws.name;
+  }
+  return '';
+}
+
+function acceptIdeaBrief(body = {}) {
+  const idea = String(body.idea || '').trim();
+  if (!idea) throw new Error('Ide tidak boleh kosong');
+  const brief = body.brief && typeof body.brief === 'object'
+    ? body.brief
+    : buildIdeaBrief(idea, body);
+  const requestedProject = slugifyName(body.project_id || body.project || '');
+  const niche = String(brief.niche || body.niche || '').trim();
+  const branchName = slugifyName(body.branch_name || brief.title || 'Cabang 1').slice(0, 48) || 'Cabang 1';
+  const references = Array.isArray(body.references) ? body.references : [];
+
+  if (requestedProject) {
+    const branch = createBranch(requestedProject, branchName, {
+      niche: niche || undefined,
+      brief,
+      aspect_ratio: brief.aspect_ratio || '9:16',
+      references: references.map((r) => (typeof r === 'string' ? { url: r } : r)),
+      inherit_references: false,
+    });
+    return {
+      status: 'ok',
+      project_id: requestedProject,
+      workspace: branch.name,
+      branch: branch.project.branch,
+      brief,
+      created: 'branch',
+    };
+  }
+
+  const projectName = slugifyName(body.project_name || brief.title || 'Proyek Baru').slice(0, 48) || 'Proyek Baru';
+  if (readWorkspaceRaw(projectName)) {
+    throw new Error(`Proyek "${projectName}" sudah ada`);
+  }
+  ensureProjectRecord(projectName, {
+    niche,
+    rules: String(body.rules || ''),
+    references: references.map((r) => (typeof r === 'string' ? { url: r } : r)),
+  });
+  const branch = createBranch(projectName, branchName, {
+    niche,
+    brief,
+    aspect_ratio: brief.aspect_ratio || '9:16',
+    references: references.map((r) => (typeof r === 'string' ? { url: r } : r)),
+    inherit_references: false,
+  });
+  return {
+    status: 'ok',
+    project_id: projectName,
+    workspace: branch.name,
+    branch: branch.project.branch,
+    brief,
+    created: 'project',
+  };
+}
+
+// ── Referensi Tautan (Fase 4) ────────────────────────────────────────────────
+
+const REFERENCE_CACHE_DIR = path.join(CONTENT_STUDIO_DIR, '.cache', 'references');
+const referenceJobs = new Map();
+
+function referenceHash(url) {
+  return crypto.createHash('md5').update(String(url)).digest('hex');
+}
+
+function readCachedDna(url) {
+  try {
+    const file = path.join(REFERENCE_CACHE_DIR, `${referenceHash(url)}.json`);
+    if (!fs.existsSync(file)) return null;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data && data.dna ? data : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeCachedDna(url, dna) {
+  try {
+    fs.mkdirSync(REFERENCE_CACHE_DIR, { recursive: true });
+    fs.writeFileSync(
+      path.join(REFERENCE_CACHE_DIR, `${referenceHash(url)}.json`),
+      JSON.stringify({ url, dna, cached_at: new Date().toISOString() }, null, 2),
+    );
+  } catch (_) {}
+}
+
+function dnaSummary(dna) {
+  const parts = [];
+  if (dna.aspect_ratio) parts.push(dna.aspect_ratio);
+  if (dna.duration_seconds) parts.push(`${Math.round(dna.duration_seconds)} dtk`);
+  if (dna.pacing) parts.push(dna.pacing);
+  if (dna.audio_style) parts.push(dna.audio_style);
+  return parts.join(' · ');
+}
+
+function pacingLabel(cuts, duration) {
+  if (!duration || duration <= 0) return 'tidak diketahui';
+  const perMinute = (cuts || 0) / (duration / 60);
+  if (!cuts) return 'tenang';
+  if (perMinute >= 24) return 'sangat cepat';
+  if (perMinute >= 12) return 'cepat';
+  if (perMinute >= 5) return 'sedang';
+  return 'lambat';
+}
+
+function newestFileIn(dir) {
+  try {
+    const files = fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile() && !e.name.startsWith('.'))
+      .map((e) => path.join(dir, e.name))
+      .map((full) => {
+        try { return { full, mtime: fs.statSync(full).mtimeMs }; } catch (_) { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtime - a.mtime);
+    return files.length ? files[0].full : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+async function runPythonBin(args, timeoutMs) {
+  return execFileAsync(resolvePythonBin(), args, {
+    cwd: CONTENT_STUDIO_DIR,
+    env: studioPythonEnv(),
+    timeout: timeoutMs,
+    maxBuffer: 12 * 1024 * 1024,
+  });
+}
+
+async function analyzeOneReference(url, project, aspectRatio) {
+  const cached = readCachedDna(url);
+  if (cached) {
+    return { url, dna: cached.dna, cached: true, summary: dnaSummary(cached.dna) };
+  }
+  // Seam pengujian offline: CI tidak punya ffmpeg/yt-dlp maupun jaringan keluar.
+  if (process.env.CONTENTSTUDIO_REFERENCE_OFFLINE === '1') {
+    const dna = {
+      url,
+      title: String(url).split('/').pop() || url,
+      aspect_ratio: aspectRatio || '9:16',
+      duration_seconds: 30,
+      pacing: 'cepat',
+      audio_style: 'audio aktif (musik/narasi)',
+      format_scale: 'short',
+      mechanics_summary: 'Rasio 9:16, pacing cepat, 12 potongan terdeteksi.',
+      visual_style_anchor: 'mengikuti pola referensi',
+      source: 'reference_dna',
+    };
+    writeCachedDna(url, dna);
+    return { url, dna, cached: false, summary: dnaSummary(dna) };
+  }
+
+  const hash = referenceHash(url);
+  const workDir = path.join(REFERENCE_CACHE_DIR, hash);
+  fs.mkdirSync(workDir, { recursive: true });
+  const mediaDir = path.join(workDir, 'media');
+  fs.mkdirSync(mediaDir, { recursive: true });
+
+  await runPythonBin(
+    ['engine/fetch.py', 'media', url, '--out', mediaDir, '--max-height', '360', '--section', '0-45'],
+    90000,
+  );
+  const mediaFile = newestFileIn(mediaDir);
+  if (!mediaFile) throw new Error('Unduhan referensi tidak menghasilkan file');
+
+  let probe = {};
+  try {
+    await runPythonBin(['engine/inspect.py', 'probe', mediaFile, '--out', workDir], 45000);
+    const probePath = path.join(workDir, 'probe.json');
+    if (fs.existsSync(probePath)) probe = JSON.parse(fs.readFileSync(probePath, 'utf8'));
+  } catch (_) {}
+
+  let cuts = 0;
+  try {
+    await runPythonBin(['engine/inspect.py', 'signals', mediaFile, '--out', workDir], 45000);
+    const sigPath = path.join(workDir, 'signals.json');
+    if (fs.existsSync(sigPath)) {
+      const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8'));
+      cuts = Array.isArray(sig.scenes) ? sig.scenes.length : (Array.isArray(sig.scene_changes) ? sig.scene_changes.length : 0);
+    }
+  } catch (_) {}
+
+  const duration = Number(probe.duration || (probe.video || {}).duration || 0);
+  const ratio = String(((probe.video || {}).aspect_ratio) || aspectRatio || '9:16');
+  const hasAudio = Boolean(probe.has_audio);
+  const dna = {
+    url,
+    title: path.basename(mediaFile),
+    aspect_ratio: ratio,
+    duration_seconds: Math.round(duration * 10) / 10,
+    pacing: pacingLabel(cuts, duration),
+    audio_style: hasAudio ? 'audio aktif (musik/narasi)' : 'tanpa audio',
+    format_scale: duration > 180 ? 'long' : 'short',
+    mechanics_summary: `Rasio ${ratio}, pacing ${pacingLabel(cuts, duration)}, ${cuts || 0} potongan terdeteksi dalam ${Math.round(duration)} detik.`,
+    visual_style_anchor: 'mengikuti pola referensi',
+    source: 'reference_dna',
+  };
+  writeCachedDna(url, dna);
+
+  if (project) {
+    const raw = readWorkspaceRaw(project);
+    if (raw) {
+      const refs = Array.isArray(raw.project.references) ? raw.project.references.slice() : [];
+      if (!refs.some((r) => (r && r.url) === url)) {
+        refs.push({ url, title: dna.title, dna, dna_summary: dnaSummary(dna) });
+        raw.project.references = refs;
+        raw.project.updated_at = new Date().toISOString();
+        try {
+          fs.writeFileSync(path.join(raw.path, 'project.json'), JSON.stringify(raw.project, null, 2));
+        } catch (_) {}
+      }
+    }
+  }
+
+  return { url, dna, cached: false, summary: dnaSummary(dna) };
+}
+
+async function runReferenceJob(job) {
+  job.status = 'running';
+  for (const url of job.urls) {
+    if (job.cancelled) break;
+    try {
+      const result = await analyzeOneReference(url, job.project, job.aspect_ratio);
+      job.results.push(result);
+    } catch (e) {
+      const message = String(e.stderr || e.message || 'Referensi gagal dianalisis');
+      job.errors.push({
+        url,
+        error: message.slice(0, 240),
+        can_update_ytdlp: /yt.?dlp|download|unsupported url|http error/i.test(message),
+      });
+    }
+  }
+  job.status = job.cancelled ? 'cancelled' : 'done';
+  job.finished_at = Date.now();
+}
+
+function startReferenceJob(body = {}) {
+  const urls = sanitizeUrls(body.urls || body.url);
+  if (!urls.length) throw new Error('Masukkan 1-3 tautan http(s) yang valid');
+  const jobId = `ref_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+  const job = {
+    id: jobId,
+    urls,
+    project: path.basename(String(body.project || '')),
+    aspect_ratio: String(body.aspect_ratio || '9:16'),
+    status: 'queued',
+    results: [],
+    errors: [],
+    cancelled: false,
+    created_at: Date.now(),
+  };
+  referenceJobs.set(jobId, job);
+  runReferenceJob(job).catch((e) => {
+    job.status = 'error';
+    job.errors.push({ url: '', error: String(e.message || e).slice(0, 240), can_update_ytdlp: false });
+  });
+  return job;
+}
+
 // ── HTTP Router ─────────────────────────────────────────────────────────────
 
 const server = http.createServer(async (req, res) => {
@@ -3945,6 +4564,289 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat workspace' });
     }
+  }
+
+  // ── Cabang (Fase 2) ──────────────────────────────────────────────────────
+  const wsBranchesMatch = pathname.match(/^\/workspaces\/([^\/]+)\/branches$/);
+  if (wsBranchesMatch && req.method === 'GET') {
+    const projectName = decodeURIComponent(wsBranchesMatch[1]);
+    const summary = projectSummaryFor(projectName);
+    if (!summary) {
+      return sendJson(res, 404, { status: 'error', error: `Proyek "${projectName}" tidak ditemukan` });
+    }
+    const branches = listBranchesOf(projectName).map((b) => ({
+      workspace: b.workspace,
+      branch: b.branch,
+      parent: b.parent,
+      niche: b.niche,
+      legacy: b.legacy,
+      progress: projectProgress(b.project),
+      project_id: b.parent,
+      cabang_id: b.workspace,
+    }));
+    return sendJson(res, 200, {
+      status: 'ok',
+      project_id: projectName,
+      niche: summary.niche,
+      rules: summary.rules,
+      references: summary.references,
+      branch_count: branches.length,
+      branches,
+    });
+  }
+  if (wsBranchesMatch && req.method === 'POST') {
+    const projectName = decodeURIComponent(wsBranchesMatch[1]);
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const branch = createBranch(projectName, body.name || body.branch || body.title, {
+        niche: body.niche,
+        rules: body.rules,
+        inherit_references: body.inherit_references !== false,
+        aspect_ratio: body.aspect_ratio,
+        brief: body.brief,
+      });
+      return sendJson(res, 200, {
+        status: 'ok',
+        project_id: projectName,
+        workspace: branch.name,
+        branch: branch.project.branch,
+        project: branch.project,
+      });
+    } catch (e) {
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat cabang' });
+    }
+  }
+
+  // ── Proyek, Ide & Brief (Fase 1-2) ───────────────────────────────────────
+  if (req.method === 'GET' && pathname === '/api/projects') {
+    const projects = [];
+    for (const ws of listWorkspaces()) {
+      if (!ws.is_project) continue;
+      try {
+        const summary = projectSummaryFor(ws.name);
+        if (summary) projects.push(summary);
+      } catch (_) {}
+    }
+    const niches = Array.from(new Set(projects.map((p) => p.niche).filter(Boolean)));
+    return sendJson(res, 200, { status: 'ok', projects, niches });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/projects') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const name = slugifyName(body.name || body.title || '');
+      if (!name) throw new Error('Nama proyek tidak valid');
+      if (readWorkspaceRaw(name)) throw new Error(`Proyek "${name}" sudah ada`);
+      ensureProjectRecord(name, {
+        niche: body.niche || '',
+        rules: body.rules || '',
+        references: Array.isArray(body.references) ? body.references : [],
+      });
+      const branch = createBranch(name, body.branch_name || name, {
+        niche: body.niche || '',
+        rules: body.rules || '',
+      });
+      return sendJson(res, 200, {
+        status: 'ok',
+        project_id: name,
+        workspace: branch.name,
+        branch: branch.project.branch,
+        project: projectSummaryFor(name),
+      });
+    } catch (e) {
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat proyek' });
+    }
+  }
+
+  const projApiMatch = pathname.match(/^\/api\/projects\/([^\/]+)$/);
+  if (projApiMatch && req.method === 'PUT') {
+    const projectName = decodeURIComponent(projApiMatch[1]);
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const raw = readWorkspaceRaw(projectName);
+    if (!raw) return sendJson(res, 404, { status: 'error', error: `Proyek "${projectName}" tidak ditemukan` });
+    if (raw.project.type !== 'project') {
+      return sendJson(res, 400, { status: 'error', error: 'Workspace lama tidak punya berkas Proyek induk' });
+    }
+    if (body.niche !== undefined) raw.project.niche = String(body.niche || '');
+    if (body.rules !== undefined) raw.project.rules = String(body.rules || '');
+    if (Array.isArray(body.references)) raw.project.references = body.references;
+    raw.project.updated_at = new Date().toISOString();
+    try {
+      fs.writeFileSync(path.join(raw.path, 'project.json'), JSON.stringify(raw.project, null, 2));
+      return sendJson(res, 200, { status: 'ok', project: projectSummaryFor(projectName) });
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal menyimpan proyek' });
+    }
+  }
+
+  if (projApiMatch && req.method === 'DELETE') {
+    const projectName = decodeURIComponent(projApiMatch[1]);
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const result = deleteWorkspace(projectName, { include_branches: body.include_branches === true });
+      return sendJson(res, 200, { status: 'ok', ...result });
+    } catch (e) {
+      if (e.code === 'confirmation_required') {
+        return sendJson(res, 409, {
+          status: 'error',
+          code: 'confirmation_required',
+          error: e.message,
+          branch_count: e.branch_count || 0,
+          branches: e.branches || [],
+        });
+      }
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal menghapus proyek' });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ideas/brief') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const idea = String(body.idea || '').trim();
+    if (!idea) return sendJson(res, 400, { status: 'error', error: 'Ide tidak boleh kosong' });
+    const urls = sanitizeUrls(body.urls || body.references || []);
+    const brief = buildIdeaBrief(idea, {
+      niche: body.niche,
+      aspect_ratio: body.aspect_ratio,
+      platform: body.platform,
+      style: body.style,
+      references: urls.map((u) => readCachedDna(u) ? {
+        url: u,
+        dna: readCachedDna(u).dna,
+        summary: dnaSummary(readCachedDna(u).dna),
+      } : { url: u, summary: 'sedang dianalisis' }),
+      agent: body.agent || 'auto',
+      model: body.model || '',
+    });
+    const sameNicheProject = findProjectByNiche(brief.niche);
+    return sendJson(res, 200, {
+      status: 'ok',
+      brief,
+      suggestion: sameNicheProject
+        ? `Niche sama dengan proyek "${sameNicheProject}". Tambahkan sebagai cabang di proyek itu, atau buat proyek baru.`
+        : 'Belum ada proyek dengan niche ini. Buat proyek baru.',
+      same_niche_project: sameNicheProject,
+      reference_urls: urls,
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ideas/accept') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const result = acceptIdeaBrief(body);
+      const st = readState();
+      st.active_workspace = result.workspace;
+      writeState(st);
+      return sendJson(res, 200, result);
+    } catch (e) {
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat proyek/cabang' });
+    }
+  }
+
+  // ── Agent Hub (Fase 3) ───────────────────────────────────────────────────
+  if (req.method === 'GET' && pathname === '/api/agents') {
+    try {
+      const payload = await runStudioPython(['engine/agent_hub.py', 'agents'], 60000);
+      return sendJson(res, 200, payload);
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal memuat Agent Hub', agents: [] });
+    }
+  }
+
+  const projAgentMatch = pathname.match(/^\/api\/projects\/([^\/]+)\/agent$/);
+  if (projAgentMatch) {
+    const projectName = decodeURIComponent(projAgentMatch[1]);
+    if (req.method === 'GET') {
+      const raw = readWorkspaceRaw(projectName);
+      if (!raw) return sendJson(res, 404, { status: 'error', error: 'Proyek tidak ditemukan' });
+      const selection = raw.project.agent_selection || { agent: 'auto', model: '' };
+      return sendJson(res, 200, { status: 'ok', project_id: projectName, selection });
+    }
+    if (req.method === 'POST') {
+      let body = {};
+      try { body = await readJsonBody(req); } catch (_) {}
+      const raw = readWorkspaceRaw(projectName);
+      if (!raw) return sendJson(res, 404, { status: 'error', error: 'Proyek tidak ditemukan' });
+      const selection = {
+        agent: String(body.agent || 'auto').toLowerCase(),
+        model: String(body.model || ''),
+      };
+      raw.project.agent_selection = selection;
+      raw.project.updated_at = new Date().toISOString();
+      try {
+        fs.writeFileSync(path.join(raw.path, 'project.json'), JSON.stringify(raw.project, null, 2));
+        return sendJson(res, 200, { status: 'ok', project_id: projectName, selection });
+      } catch (e) {
+        return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal menyimpan pilihan agen' });
+      }
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/settings/providers/test-model') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const provider = String(body.provider || '').toLowerCase().trim();
+    if (!provider) return sendJson(res, 400, { ok: false, error: 'Provider tidak ditentukan' });
+    try {
+      const result = await runStudioPython(
+        ['engine/agent_hub.py', 'test-model', '--provider', provider, '--model', String(body.model || '')],
+        60000,
+      );
+      return sendJson(res, 200, result);
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, provider, error: e.message || 'Tes model gagal' });
+    }
+  }
+
+  // ── Referensi Tautan (Fase 4) ────────────────────────────────────────────
+  if (req.method === 'POST' && pathname === '/api/references/resolve') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const job = startReferenceJob(body);
+      return sendJson(res, 200, { status: 'ok', job_id: job.id, urls: job.urls });
+    } catch (e) {
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Tautan referensi tidak valid' });
+    }
+  }
+
+  const refJobMatch = pathname.match(/^\/api\/references\/([^\/]+)$/);
+  if (refJobMatch && req.method === 'GET' && refJobMatch[1] !== 'cache') {
+    const job = referenceJobs.get(refJobMatch[1]);
+    if (!job) return sendJson(res, 404, { status: 'error', error: 'Pekerjaan referensi tidak ditemukan' });
+    return sendJson(res, 200, {
+      status: 'ok',
+      job_id: job.id,
+      state: job.status,
+      results: job.results,
+      errors: job.errors,
+      urls: job.urls,
+      cancelled: job.cancelled,
+    });
+  }
+
+  const refCancelMatch = pathname.match(/^\/api\/references\/([^\/]+)\/cancel$/);
+  if (refCancelMatch && req.method === 'POST') {
+    const job = referenceJobs.get(refCancelMatch[1]);
+    if (!job) return sendJson(res, 404, { status: 'error', error: 'Pekerjaan referensi tidak ditemukan' });
+    job.cancelled = true;
+    return sendJson(res, 200, { status: 'ok', job_id: job.id, state: job.cancelled ? 'cancelled' : job.status });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/references/cache') {
+    const url = urlObj.searchParams.get('url') || '';
+    const cached = url ? readCachedDna(url) : null;
+    return sendJson(res, 200, {
+      status: 'ok',
+      cached: Boolean(cached),
+      dna: cached ? cached.dna : null,
+      summary: cached ? dnaSummary(cached.dna) : '',
+    });
   }
 
   const wsProjMatch = pathname.match(/^\/workspaces\/([^\/]+)\/project$/);
@@ -4094,7 +4996,17 @@ const server = http.createServer(async (req, res) => {
     if (!files) {
       return sendJson(res, 404, { status: 'error', error: `Workspace "${wsName}" tidak ditemukan` });
     }
-    return sendJson(res, 200, { status: 'ok', workspace: wsName, files });
+    const raw = readWorkspaceRaw(wsName);
+    const projectId = (raw && raw.project && raw.project.parent) || wsName;
+    const cabangId = wsName;
+    const tagged = files.map((f) => ({ ...f, project_id: projectId, cabang_id: cabangId }));
+    return sendJson(res, 200, {
+      status: 'ok',
+      workspace: wsName,
+      project_id: projectId,
+      cabang_id: cabangId,
+      files: tagged,
+    });
   }
 
   const wsDeleteMatch = pathname.match(/^\/workspaces\/([^\/]+)$/);

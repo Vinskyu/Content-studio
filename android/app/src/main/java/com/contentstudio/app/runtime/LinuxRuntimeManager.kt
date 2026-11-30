@@ -14,6 +14,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +95,14 @@ data class WorkspaceSummary(
     val channelId: String = "",
     val aspectRatio: String = "9:16",
     val stage: String = "script",
+    val parent: String = "",
+    val niche: String = "",
+    val isProject: Boolean = true,
+    val isBranch: Boolean = false,
+    val legacy: Boolean = false,
+    val branchCount: Int = 1,
+    val progressLabel: String = "Naskah · 1 dari 5",
+    val progressDone: Int = 0,
 )
 
 data class LibraryAssetItem(
@@ -145,6 +154,20 @@ data class GalleryFileItem(
     val thumbUrl: String = "",
 )
 
+data class GalleryBranchFolder(
+    val branchId: String,
+    val branchName: String,
+    val workspace: String,
+    val projectId: String = "",
+    val cabangId: String = "",
+    val niche: String = "",
+    val coverThumb: String = "",
+    val finishedCount: Int = 0,
+    val rawCount: Int = 0,
+    val finished: List<GalleryFileItem> = emptyList(),
+    val raw: List<GalleryFileItem> = emptyList(),
+)
+
 data class GalleryProjectFolder(
     val projectId: String,
     val projectName: String,
@@ -152,6 +175,8 @@ data class GalleryProjectFolder(
     val coverThumb: String = "",
     val finishedCount: Int = 0,
     val rawCount: Int = 0,
+    val niche: String = "",
+    val branches: List<GalleryBranchFolder> = emptyList(),
     val finished: List<GalleryFileItem> = emptyList(),
     val raw: List<GalleryFileItem> = emptyList(),
 )
@@ -324,6 +349,15 @@ object LinuxRuntimeManager {
 
     private val _setupError = MutableStateFlow<String?>(null)
     val setupError: StateFlow<String?> = _setupError.asStateFlow()
+
+    // Status agen untuk layar yang tampil seketika: UI tidak pernah menunggu
+    // runtime. Bila agen belum siap dalam batas waktu, tampilkan galat singkat
+    // dan aksi Coba lagi.
+    private val _agentReady = MutableStateFlow(false)
+    val agentReady: StateFlow<Boolean> = _agentReady.asStateFlow()
+
+    private val _agentStatus = MutableStateFlow("")
+    val agentStatus: StateFlow<String> = _agentStatus.asStateFlow()
 
     private val _activeSessionId = MutableStateFlow("")
     val activeSessionId: StateFlow<String> = _activeSessionId.asStateFlow()
@@ -723,20 +757,15 @@ object LinuxRuntimeManager {
                 appendLog("[4/4] Memulai proxy.js dan studio-bridge.js...")
                 startBackgroundNodeServers(context, paths)
 
-                var healthOk = false
-                for (attempt in 1..20) {
-                    val h = refreshHealth()
-                    if (h != null && h.optString("status") == "ok") {
-                        healthOk = true
-                        break
-                    }
-                    delay(500)
-                }
-
+                val healthOk = awaitHealthy(20_000L)
                 if (!healthOk) {
-                    throw RuntimeException("Server jembatan lokal port $BRIDGE_PORT tidak merespons.")
+                    throw RuntimeException(
+                        "Agen belum merespons dalam 20 detik. Periksa koneksi lalu tekan Coba lagi.",
+                    )
                 }
 
+                _agentReady.value = true
+                _agentStatus.value = ""
                 _isReady.value = true
                 _setupMessage.value = "Lingkungan Linux & Antigravity CLI siap."
                 appendLog("[OK] Setup selesai. Bridge aktif di 127.0.0.1:$BRIDGE_PORT")
@@ -746,6 +775,41 @@ object LinuxRuntimeManager {
                 _setupError.value = msg
             } finally {
                 setupInProgress = false
+            }
+        }
+    }
+
+    /** Tunggu kesehatan bridge dengan batas waktu keras (default 20 detik). */
+    suspend fun awaitHealthy(timeoutMs: Long = 20_000L): Boolean {
+        return withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                val h = try { refreshHealth() } catch (_: Exception) { null }
+                if (h != null && h.optString("status") == "ok") return@withTimeoutOrNull true
+                delay(400)
+            }
+            @Suppress("UNREACHABLE_CODE") false
+        } ?: false
+    }
+
+    /** Siapkan agen di latar tanpa memblokir layar mana pun. */
+    fun prepareAgentHub(context: Context, forceRetry: Boolean = false) {
+        setApplicationContext(context)
+        scope.launch {
+            _agentStatus.value = "Menyiapkan agen..."
+            _setupError.value = null
+            if (!isProcessAlive(bridgeProcess) || forceRetry) {
+                startSetup(context, forceRetry = forceRetry)
+            }
+            val ok = awaitHealthy(20_000L)
+            if (ok) {
+                _agentReady.value = true
+                _agentStatus.value = ""
+                _isServerRunning.value = true
+                _setupError.value = null
+            } else {
+                _agentReady.value = false
+                _agentStatus.value = "Agen belum siap. Periksa koneksi lalu coba lagi."
+                _setupError.value = "Agen tidak merespons dalam 20 detik."
             }
         }
     }
@@ -2673,51 +2737,61 @@ object LinuxRuntimeManager {
             if (conn.responseCode == 200) {
                 val txt = conn.inputStream.bufferedReader().use { it.readText() }
                 val root = JSONObject(txt)
+                fun parseFiles(arr: org.json.JSONArray?): List<GalleryFileItem> {
+                    val out = mutableListOf<GalleryFileItem>()
+                    if (arr != null) {
+                        for (j in 0 until arr.length()) {
+                            val fObj = arr.optJSONObject(j) ?: continue
+                            out.add(
+                                GalleryFileItem(
+                                    id = fObj.optString("id"),
+                                    name = fObj.optString("name"),
+                                    path = fObj.optString("path"),
+                                    fullPath = fObj.optString("fullPath"),
+                                    type = fObj.optString("type", "video"),
+                                    size = fObj.optLong("size", 0L),
+                                    modifiedAt = fObj.optLong("modifiedAt", 0L),
+                                    streamUrl = fObj.optString("streamUrl"),
+                                    thumbUrl = fObj.optString("thumbUrl"),
+                                ),
+                            )
+                        }
+                    }
+                    return out
+                }
+
                 val projectsArr = root.optJSONArray("projects")
                 val projectsList = mutableListOf<GalleryProjectFolder>()
                 if (projectsArr != null) {
                     for (i in 0 until projectsArr.length()) {
                         val pObj = projectsArr.optJSONObject(i) ?: continue
-                        val finArr = pObj.optJSONArray("finished")
-                        val finList = mutableListOf<GalleryFileItem>()
-                        if (finArr != null) {
-                            for (j in 0 until finArr.length()) {
-                                val fObj = finArr.optJSONObject(j) ?: continue
-                                finList.add(
-                                    GalleryFileItem(
-                                        id = fObj.optString("id"),
-                                        name = fObj.optString("name"),
-                                        path = fObj.optString("path"),
-                                        fullPath = fObj.optString("fullPath"),
-                                        type = fObj.optString("type", "video"),
-                                        size = fObj.optLong("size", 0L),
-                                        modifiedAt = fObj.optLong("modifiedAt", 0L),
-                                        streamUrl = fObj.optString("streamUrl"),
-                                        thumbUrl = fObj.optString("thumbUrl")
-                                    )
+                        val branchesArr = pObj.optJSONArray("branches")
+                        val branches = mutableListOf<GalleryBranchFolder>()
+                        if (branchesArr != null) {
+                            for (b in 0 until branchesArr.length()) {
+                                val bObj = branchesArr.optJSONObject(b) ?: continue
+                                val finList = parseFiles(bObj.optJSONArray("finished"))
+                                val rawList = parseFiles(bObj.optJSONArray("raw"))
+                                branches.add(
+                                    GalleryBranchFolder(
+                                        branchId = bObj.optString("branchId"),
+                                        branchName = bObj.optString("branchName", bObj.optString("branchId")),
+                                        workspace = bObj.optString("workspace", bObj.optString("branchId")),
+                                        projectId = bObj.optString("projectId", pObj.optString("projectId")),
+                                        cabangId = bObj.optString("cabangId", bObj.optString("branchId")),
+                                        niche = bObj.optString("niche"),
+                                        coverThumb = bObj.optString("coverThumb"),
+                                        finishedCount = bObj.optInt("finishedCount", finList.size),
+                                        rawCount = bObj.optInt("rawCount", rawList.size),
+                                        finished = finList,
+                                        raw = rawList,
+                                    ),
                                 )
                             }
                         }
-                        val rawArr = pObj.optJSONArray("raw")
-                        val rawList = mutableListOf<GalleryFileItem>()
-                        if (rawArr != null) {
-                            for (j in 0 until rawArr.length()) {
-                                val rObj = rawArr.optJSONObject(j) ?: continue
-                                rawList.add(
-                                    GalleryFileItem(
-                                        id = rObj.optString("id"),
-                                        name = rObj.optString("name"),
-                                        path = rObj.optString("path"),
-                                        fullPath = rObj.optString("fullPath"),
-                                        type = rObj.optString("type", "video"),
-                                        size = rObj.optLong("size", 0L),
-                                        modifiedAt = rObj.optLong("modifiedAt", 0L),
-                                        streamUrl = rObj.optString("streamUrl"),
-                                        thumbUrl = rObj.optString("thumbUrl")
-                                    )
-                                )
-                            }
-                        }
+                        // Kompatibilitas: file tingkat proyek (data lama) tetap dibaca.
+                        val finList = parseFiles(pObj.optJSONArray("finished"))
+                        val rawList = parseFiles(pObj.optJSONArray("raw"))
                         projectsList.add(
                             GalleryProjectFolder(
                                 projectId = pObj.optString("projectId"),
@@ -2726,9 +2800,11 @@ object LinuxRuntimeManager {
                                 coverThumb = pObj.optString("coverThumb"),
                                 finishedCount = pObj.optInt("finishedCount", finList.size),
                                 rawCount = pObj.optInt("rawCount", rawList.size),
+                                niche = pObj.optString("niche"),
+                                branches = branches,
                                 finished = finList,
-                                raw = rawList
-                            )
+                                raw = rawList,
+                            ),
                         )
                     }
                 }

@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Movie
@@ -34,12 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
+import com.contentstudio.app.runtime.GalleryBranchFolder
 import com.contentstudio.app.runtime.GalleryFileItem
 import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.theme.StudioDangerButton
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioEmptyState
+import com.contentstudio.app.ui.theme.StudioListRow
 import com.contentstudio.app.ui.theme.StudioPrimaryButton
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSegmentedControl
@@ -56,27 +60,87 @@ private val DS = StudioDesignSystem
 @Composable
 fun GalleryFolderScreen(
     project: String,
+    branch: String,
     onBack: () -> Unit,
+    onOpenBranch: (String, String) -> Unit,
     onPreview: (String, String, Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val tree by StudioRepository.galleryTree.collectAsState()
-    val folder = tree.projects.firstOrNull { it.projectName == project }
+
+    LaunchedEffect(project, branch) {
+        withContext(Dispatchers.IO) { StudioRepository.refreshGallery() }
+    }
+
+    val projectFolder = tree.projects.firstOrNull { it.projectId == project }
+    val branches = projectFolder?.branches.orEmpty()
+
+    if (branch.isBlank() && branches.size > 1) {
+        GalleryBranchList(
+            projectName = projectFolder?.projectName ?: project,
+            branches = branches,
+            onBack = onBack,
+            onOpenBranch = { onOpenBranch(project, it) },
+        )
+        return
+    }
+
+    val branchFolder = branches.firstOrNull { it.branchId == branch }
+        ?: branches.firstOrNull()
+    GalleryBranchFiles(
+        projectName = projectFolder?.projectName ?: project,
+        branch = branchFolder,
+        scope = scope,
+        onBack = onBack,
+        onPreview = onPreview,
+    )
+}
+
+@Composable
+private fun GalleryBranchList(
+    projectName: String,
+    branches: List<GalleryBranchFolder>,
+    onBack: () -> Unit,
+    onOpenBranch: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DS.BgCanvas),
+    ) {
+        StudioTopBar(title = projectName, subtitle = "Pilih cabang", onBack = onBack)
+        StudioRowDivider()
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(branches, key = { it.branchId }) { branch ->
+                StudioListRow(
+                    title = branch.branchName,
+                    subtitle = "${branch.finishedCount} hasil · ${branch.rawCount} bahan",
+                    onClick = { onOpenBranch(branch.branchId) },
+                )
+                StudioRowDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryBranchFiles(
+    projectName: String,
+    branch: GalleryBranchFolder?,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onBack: () -> Unit,
+    onPreview: (String, String, Boolean) -> Unit,
+) {
     var segment by remember { mutableStateOf(0) }
     var selecting by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var deleting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(project) {
-        withContext(Dispatchers.IO) { StudioRepository.refreshGallery() }
-    }
-
-    val items = if (segment == 0) folder?.finished.orEmpty() else folder?.raw.orEmpty()
+    val items = if (segment == 0) branch?.finished.orEmpty() else branch?.raw.orEmpty()
 
     fun toggle(item: GalleryFileItem) {
-        val key = item.path
-        if (selected.contains(key)) selected.remove(key) else selected.add(key)
+        if (selected.contains(item.path)) selected.remove(item.path) else selected.add(item.path)
     }
 
     Column(
@@ -85,7 +149,8 @@ fun GalleryFolderScreen(
             .background(DS.BgCanvas),
     ) {
         StudioTopBar(
-            title = project,
+            title = branch?.branchName ?: projectName,
+            subtitle = projectName,
             onBack = onBack,
             actions = {
                 if (selecting) {
@@ -126,7 +191,7 @@ fun GalleryFolderScreen(
 
         if (items.isEmpty()) {
             StudioEmptyState(
-                text = "Folder masih kosong.",
+                text = "Folder ini masih kosong.",
                 actionLabel = "Muat ulang",
                 onAction = {
                     scope.launch { withContext(Dispatchers.IO) { StudioRepository.refreshGallery() } }
@@ -149,20 +214,15 @@ fun GalleryFolderScreen(
                             .clip(DS.ShapeMedia)
                             .background(DS.BgSurface)
                             .clickable {
-                                if (selecting) {
-                                    toggle(item)
-                                } else {
-                                    onPreview(item.path, item.fullPath, item.type == "video")
-                                }
+                                if (selecting) toggle(item)
+                                else onPreview(item.path, item.fullPath, item.type == "video")
                             },
                     ) {
                         if (item.type == "image" || item.thumbUrl.isNotBlank()) {
                             AsyncImage(
-                                model = if (item.thumbUrl.isNotBlank()) {
-                                    LinuxRuntimeManager.getFullMediaUrl(item.thumbUrl)
-                                } else {
-                                    LinuxRuntimeManager.getFullMediaUrl(item.streamUrl)
-                                },
+                                model = LinuxRuntimeManager.getFullMediaUrl(
+                                    item.thumbUrl.ifBlank { item.streamUrl },
+                                ),
                                 contentDescription = item.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -172,9 +232,7 @@ fun GalleryFolderScreen(
                                 imageVector = if (item.type == "video") Icons.Outlined.Movie else Icons.Outlined.PlayCircle,
                                 contentDescription = null,
                                 tint = DS.TextMuted,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(DS.IconSize),
+                                modifier = Modifier.align(Alignment.Center).size(DS.IconSize),
                             )
                         }
                         if (selecting) {
@@ -216,7 +274,7 @@ fun GalleryFolderScreen(
 
     if (confirmDelete) {
         StudioSheet(onDismiss = { confirmDelete = false }) {
-            StudioSheetTitle(title = "Hapus ${selected.size} file")
+            StudioSheetTitle(title = "Hapus ${selected.size} file", subtitle = branch?.branchName.orEmpty())
             StudioDangerButton(
                 text = if (deleting) "Menghapus" else "Hapus",
                 enabled = !deleting,

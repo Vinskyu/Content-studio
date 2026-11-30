@@ -28,6 +28,7 @@ import com.contentstudio.app.ui.theme.StudioPrimaryButton
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSheet
 import com.contentstudio.app.ui.theme.StudioSheetTitle
+import com.contentstudio.app.ui.theme.StudioTextAction
 import com.contentstudio.app.ui.theme.StudioTextField
 import com.contentstudio.app.ui.theme.StudioTopBar
 import kotlinx.coroutines.Dispatchers
@@ -38,11 +39,11 @@ private val DS = StudioDesignSystem
 
 private data class ProviderEntry(val id: String, val label: String)
 
+// Hanya provider resmi. Tidak ada perantara atau router pihak ketiga.
 private val PROVIDERS = listOf(
     ProviderEntry("gemini", "Gemini"),
     ProviderEntry("groq", "Groq"),
     ProviderEntry("openrouter", "OpenRouter"),
-    ProviderEntry("custom", "Custom"),
 )
 
 @Composable
@@ -50,6 +51,8 @@ fun ApiKeysScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<HubSettingsSnapshot?>(null) }
     var editing by remember { mutableStateOf<ProviderEntry?>(null) }
+    var testing by remember { mutableStateOf<String?>(null) }
+    var testResult by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
         scope.launch {
@@ -75,6 +78,33 @@ fun ApiKeysScreen(onBack: () -> Unit) {
                     subtitle = masked.ifBlank { "Belum diisi" },
                     done = snapshot?.configured?.get(provider.id) == true,
                     onClick = { editing = provider },
+                    trailing = {
+                        StudioTextAction(
+                            text = if (testing == provider.id) "Menguji" else "Tes model",
+                            enabled = testing == null,
+                            onClick = {
+                                testing = provider.id
+                                testResult = null
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        com.contentstudio.app.runtime.StudioProjectsRepository.testModel(provider.id)
+                                    }
+                                    testing = null
+                                    testResult = if (result.ok) {
+                                        buildString {
+                                            append("Model: ").append(result.reportedModel.ifBlank { result.requestedModel })
+                                            append(" · ").append(result.latencyMs).append(" ms")
+                                            if (result.resultText.isNotBlank()) append(" · \"").append(result.resultText.take(80)).append("\"")
+                                            if (result.mismatch) append(" · model berbeda dari yang diminta")
+                                        }
+                                    } else {
+                                        "Gagal: ${result.error.ifBlank { "provider tidak merespons" }}"
+                                    }
+                                    editing = provider
+                                }
+                            },
+                        )
+                    },
                 )
                 StudioRowDivider()
             }
@@ -110,6 +140,9 @@ fun ApiKeysScreen(onBack: () -> Unit) {
             }
             if (message != null) {
                 StudioInlineMessage(text = message.orEmpty())
+            }
+            if (testResult != null) {
+                Text(text = testResult.orEmpty(), style = DS.TypeMeta)
             }
             StudioPrimaryButton(
                 text = if (busy) "Memverifikasi" else "Tes & simpan",
