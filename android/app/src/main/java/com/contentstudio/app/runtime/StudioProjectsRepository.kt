@@ -288,7 +288,7 @@ object StudioProjectsRepository {
         val obj = res.optJSONObject("brief")
             ?: return IdeaBriefResult(
                 brief = IdeaBrief("", "", "", "", "", "", emptyList()),
-                suggestion = res.error.ifBlank { "Brief tidak dapat dibuat" },
+                suggestion = res.error.ifBlank { "Brief tidak dapat dibuat" }.take(180),
             )
         val pointsArr = obj.optJSONArray("points")
         val points = mutableListOf<String>()

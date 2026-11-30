@@ -36,6 +36,7 @@ import com.contentstudio.app.ui.theme.StudioTextAction
 import com.contentstudio.app.ui.theme.StudioTextField
 import com.contentstudio.app.ui.theme.StudioTopBar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -63,11 +64,20 @@ fun IdeaThreadScreen(
     var referenceJob by remember { mutableStateOf<ReferenceJobState?>(null) }
     var referenceApplied by remember { mutableStateOf(false) }
     var targetProject by remember { mutableStateOf("") }
+    var briefJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelBrief() {
+        briefJob?.cancel()
+        briefJob = null
+        loading = false
+        error = "Brief dibatalkan."
+    }
 
     fun loadBrief(ideaText: String, urls: List<String>) {
+        briefJob?.cancel()
         loading = true
         error = null
-        scope.launch {
+        briefJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 StudioProjectsRepository.ideaBrief(ideaText, urls, niche)
             }
@@ -190,7 +200,13 @@ fun IdeaThreadScreen(
             }
 
             if (loading) {
-                StudioActionProgress()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    StudioActionProgress()
+                    StudioTextAction(text = "Batal", onClick = { cancelBrief() })
+                }
             }
             error?.let { StudioInlineMessage(text = it) }
 
