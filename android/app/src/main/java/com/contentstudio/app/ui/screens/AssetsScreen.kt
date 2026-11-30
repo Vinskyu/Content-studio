@@ -34,15 +34,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.runtime.StudioMediaFile
+import com.contentstudio.app.ui.components.StudioActions
 import com.contentstudio.app.ui.components.StudioScene
 import com.contentstudio.app.ui.components.loadStudioProject
 import com.contentstudio.app.ui.components.updateScene
 import com.contentstudio.app.ui.theme.StudioDesignSystem
+import com.contentstudio.app.ui.theme.StudioActionProgress
 import com.contentstudio.app.ui.theme.StudioEmptyState
+import com.contentstudio.app.ui.theme.StudioInlineMessage
 import com.contentstudio.app.ui.theme.StudioListRow
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSheet
 import com.contentstudio.app.ui.theme.StudioSheetTitle
+import com.contentstudio.app.ui.theme.StudioTextAction
 import com.contentstudio.app.ui.theme.StudioTopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,6 +64,8 @@ fun AssetsScreen(
     var scenes by remember { mutableStateOf<List<StudioScene>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var assigning by remember { mutableStateOf<StudioMediaFile?>(null) }
+    var resolving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
         scope.launch {
@@ -86,8 +92,25 @@ fun AssetsScreen(
             title = "Bahan",
             subtitle = "${assets.size} aset",
             onBack = onBack,
+            actions = {
+                StudioTextAction(
+                    text = "Resolve",
+                    enabled = !resolving && scenes.isNotEmpty(),
+                    onClick = {
+                        resolving = true
+                        error = null
+                        scope.launch {
+                            val result = StudioActions.resolveAssets(workspace)
+                            resolving = false
+                            if (result.isOk) reload() else error = StudioActions.errorOf(result)
+                        }
+                    },
+                )
+            },
         )
         StudioRowDivider()
+        if (resolving) StudioActionProgress()
+        if (error != null) StudioInlineMessage(text = error.orEmpty())
 
         if (loaded && assets.isEmpty()) {
             StudioEmptyState(

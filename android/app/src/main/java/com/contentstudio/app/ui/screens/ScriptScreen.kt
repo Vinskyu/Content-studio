@@ -18,14 +18,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import com.contentstudio.app.runtime.ChatController
 import com.contentstudio.app.runtime.LinuxRuntimeManager
+import com.contentstudio.app.ui.components.StudioActions
+import com.contentstudio.app.ui.theme.StudioActionProgress
 import com.contentstudio.app.ui.theme.StudioDesignSystem
+import com.contentstudio.app.ui.theme.StudioInlineMessage
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioTextAction
 import com.contentstudio.app.ui.theme.StudioTopBar
@@ -38,10 +42,13 @@ private val DS = StudioDesignSystem
 fun ScriptScreen(
     workspace: String,
     onBack: () -> Unit,
-    onOpenChat: () -> Unit,
+    onOpenScenes: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var script by remember { mutableStateOf("") }
     var loaded by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(workspace) {
         val text = withContext(Dispatchers.IO) {
@@ -64,20 +71,32 @@ fun ScriptScreen(
             actions = {
                 StudioTextAction(
                     text = "Pecah scene",
-                    enabled = script.isNotBlank(),
+                    enabled = script.isNotBlank() && !busy,
                     onClick = {
-                        val prompt = buildString {
-                            append("Pecah naskah menjadi adegan untuk proyek ")
-                            append(workspace)
-                            append(".\n\n")
-                            append(script)
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val saved = StudioActions.saveScript(workspace, script)
+                            if (!saved.isOk) {
+                                busy = false
+                                error = StudioActions.errorOf(saved)
+                                return@launch
+                            }
+                            val split = StudioActions.splitScenes(workspace)
+                            busy = false
+                            if (split.isOk) {
+                                onOpenScenes()
+                            } else {
+                                error = StudioActions.errorOf(split)
+                            }
                         }
-                        if (ChatController.sendMessage(prompt, workspace)) onOpenChat()
                     },
                 )
             },
         )
         StudioRowDivider()
+        if (busy) StudioActionProgress()
+        if (error != null) StudioInlineMessage(text = error.orEmpty())
 
         if (loaded && script.isBlank()) {
             Text(

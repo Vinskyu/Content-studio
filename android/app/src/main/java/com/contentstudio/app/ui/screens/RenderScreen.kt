@@ -142,6 +142,7 @@ fun RenderScreen(
                                 motion = false,
                                 resolution = "1080p",
                                 subtitlePreset = if (ratio == "16:9") "safe_169" else "safe_916",
+                                ratio = ratio,
                             )
                         }
                         result.onFailure { error = it.message ?: "Render gagal" }

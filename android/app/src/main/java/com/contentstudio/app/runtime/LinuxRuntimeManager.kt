@@ -1545,10 +1545,12 @@ object LinuxRuntimeManager {
         burnSubtitles: Boolean,
         motion: Boolean,
         resolution: String,
-        subtitlePreset: String = "safe_916"
+        subtitlePreset: String = "safe_916",
+        ratio: String? = null,
     ): Result<JSONObject> {
         return try {
             val body = JSONObject().apply {
+                if (!ratio.isNullOrBlank()) put("ratio", ratio)
                 put("burn_subtitles", burnSubtitles)
                 put("motion", motion)
                 put("resolution", resolution)

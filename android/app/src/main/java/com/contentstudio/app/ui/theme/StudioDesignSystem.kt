@@ -37,6 +37,7 @@ object StudioDesignSystem {
     val DangerSurface = Color(0xFF2A1416)
 
     // ── Bentuk: radius tegas, tanpa bayangan ─────────────────────────────────
+    val ShapeMicro = RoundedCornerShape(4.dp)
     val ShapeInner = RoundedCornerShape(6.dp)
     val ShapeButton = RoundedCornerShape(8.dp)
     val ShapeInput = RoundedCornerShape(10.dp)
@@ -46,11 +47,14 @@ object StudioDesignSystem {
 
     // ── Jarak ────────────────────────────────────────────────────────────────
     val Space2 = 2.dp
+    val Space3 = 3.dp
     val Space4 = 4.dp
     val Space6 = 6.dp
     val Space8 = 8.dp
+    val Space9 = 9.dp
     val Space10 = 10.dp
     val Space12 = 12.dp
+    val Space14 = 14.dp
     val Space16 = 16.dp
     val Space20 = 20.dp
     val Space24 = 24.dp
@@ -79,6 +83,7 @@ object StudioDesignSystem {
     val SheetHandleWidth = 32.dp
     val SheetHandleHeight = 3.dp
     val ProgressHeight = 4.dp
+    val LogPanelHeight = 180.dp
 
     // ── Tipografi terapan ────────────────────────────────────────────────────
     val TypeCodeLineHeight = 18.sp
@@ -137,6 +142,75 @@ object StudioDesignSystem {
         fontSize = 13.sp,
         lineHeight = 17.sp,
         color = TextPrimary,
+    )
+    // ── Tipografi onboarding ─────────────────────────────────────────────────
+    val TypeOnboardTitle = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+        lineHeight = 20.sp, color = TextPrimary,
+    )
+    val TypeOnboardBody = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Normal, fontSize = 13.sp,
+        lineHeight = 19.sp, color = TextSecondary,
+    )
+    val TypeOnboardBodyStrong = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+        lineHeight = 19.sp, color = TextPrimary,
+    )
+    val TypeOnboardText = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Normal, fontSize = 12.sp,
+        lineHeight = 17.sp, color = TextPrimary,
+    )
+    val TypeOnboardCaption = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Normal, fontSize = 12.sp,
+        lineHeight = 17.sp, color = TextSecondary,
+    )
+    val TypeOnboardMeta = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Normal, fontSize = 11.sp,
+        lineHeight = 15.sp, color = TextSecondary,
+    )
+    val TypeOnboardMetaPrimary = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Normal, fontSize = 11.sp,
+        lineHeight = 15.sp, color = TextPrimary,
+    )
+    val TypeOnboardMetaStrong = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+        lineHeight = 15.sp, color = TextPrimary,
+    )
+    val TypeOnboardMetaMuted = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Normal, fontSize = 11.sp,
+        lineHeight = 15.sp, color = TextMuted,
+    )
+    val TypeOnboardLog = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Normal, fontSize = 10.sp,
+        lineHeight = 14.sp, color = TextSecondary,
+    )
+    val TypeOnboardTinyMuted = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 10.sp,
+        lineHeight = 14.sp, color = TextSecondary,
+    )
+    val TypeOnboardTinyDanger = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 10.sp,
+        lineHeight = 14.sp, color = AccentDanger,
+    )
+    val TypeOnboardDangerMeta = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Normal, fontSize = 11.sp,
+        lineHeight = 15.sp, color = AccentDanger,
+    )
+    val TypeOnboardDangerBody = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Normal, fontSize = 12.sp,
+        lineHeight = 17.sp, color = AccentDanger,
+    )
+    val TypeOnboardButton = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+    )
+    val TypeOnboardActionSoft = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
+    )
+    val TypeOnboardActionSmall = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
+    )
+    val TypeOnboardTinyButton = TextStyle(
+        fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 10.sp,
     )
     val TypeTab = TextStyle(
         fontFamily = Sans,

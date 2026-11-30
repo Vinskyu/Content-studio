@@ -21,9 +21,16 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -483,6 +490,33 @@ fun StudioSheetTitle(title: String, subtitle: String? = null) {
             Spacer(modifier = Modifier.height(DS.Space2))
             Text(text = subtitle, style = DS.TypeMeta)
         }
+    }
+}
+
+@Composable
+fun StudioActionProgress(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "actionProgress")
+    val fraction by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "actionProgressFraction",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DS.ProgressHeight)
+            .background(DS.BgElevated),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .height(DS.ProgressHeight)
+                .background(DS.Accent),
+        )
     }
 }
 

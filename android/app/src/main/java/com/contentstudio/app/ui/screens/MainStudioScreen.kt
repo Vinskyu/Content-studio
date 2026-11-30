@@ -170,13 +170,12 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 is StudioNavState.Script -> ScriptScreen(
                     workspace = state.name,
                     onBack = { stack.removeAt(stack.lastIndex) },
-                    onOpenChat = { openChatFor(state.name) },
+                    onOpenScenes = { open(StudioNavState.Scenes(state.name)) },
                 )
 
                 is StudioNavState.Scenes -> ScenesScreen(
                     workspace = state.name,
                     onBack = { stack.removeAt(stack.lastIndex) },
-                    onOpenChat = { openChatFor(state.name) },
                 )
 
                 is StudioNavState.Assets -> AssetsScreen(

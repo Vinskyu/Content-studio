@@ -22,13 +22,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import com.contentstudio.app.runtime.ChatController
+import com.contentstudio.app.ui.components.StudioActions
 import com.contentstudio.app.ui.components.StudioScene
 import com.contentstudio.app.ui.components.loadStudioProject
 import com.contentstudio.app.ui.components.updateScene
 import com.contentstudio.app.ui.theme.StudioCard
 import com.contentstudio.app.ui.theme.StudioDesignSystem
+import com.contentstudio.app.ui.theme.StudioActionProgress
 import com.contentstudio.app.ui.theme.StudioEmptyState
+import com.contentstudio.app.ui.theme.StudioInlineMessage
 import com.contentstudio.app.ui.theme.StudioPrimaryButton
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSheet
@@ -46,7 +48,6 @@ private val DS = StudioDesignSystem
 fun ScenesScreen(
     workspace: String,
     onBack: () -> Unit,
-    onOpenChat: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var scenes by remember { mutableStateOf<List<StudioScene>>(emptyList()) }
@@ -127,7 +128,9 @@ fun ScenesScreen(
     val scene = editing
     if (scene != null) {
         var prompt by remember(scene.index) { mutableStateOf(scene.prompt) }
-        StudioSheet(onDismiss = { editing = null }) {
+        var busy by remember(scene.index) { mutableStateOf(false) }
+        var error by remember(scene.index) { mutableStateOf<String?>(null) }
+        StudioSheet(onDismiss = { if (!busy) editing = null }) {
             StudioSheetTitle(
                 title = "Scene ${scene.index + 1}",
                 subtitle = scene.visual.ifBlank { "Tanpa visual" },
@@ -140,30 +143,38 @@ fun ScenesScreen(
                 minLines = 3,
                 maxLines = 6,
             )
+            if (busy) StudioActionProgress()
+            if (error != null) StudioInlineMessage(text = error.orEmpty())
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(DS.Space8),
             ) {
                 StudioPrimaryButton(
                     text = "Regenerate",
+                    enabled = !busy,
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        val message = buildString {
-                            append("Regenerate visual scene ")
-                            append(scene.index + 1)
-                            append(" untuk proyek ")
-                            append(workspace)
-                            if (prompt.isNotBlank()) {
-                                append(" dengan prompt: ")
-                                append(prompt)
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val result = StudioActions.regenerateScene(
+                                workspace = workspace,
+                                sceneId = scene.id,
+                                prompt = prompt,
+                            )
+                            busy = false
+                            if (result.isOk) {
+                                editing = null
+                                reload()
+                            } else {
+                                error = StudioActions.errorOf(result)
                             }
                         }
-                        editing = null
-                        if (ChatController.sendMessage(message, workspace)) onOpenChat()
                     },
                 )
                 StudioPrimaryButton(
                     text = "Simpan",
+                    enabled = !busy,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         val index = scene.index

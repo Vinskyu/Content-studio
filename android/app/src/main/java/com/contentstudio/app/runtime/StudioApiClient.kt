@@ -98,6 +98,9 @@ object StudioApiClient {
     fun postBlocking(path: String, payload: JSONObject, timeoutMs: Int = 45_000): StudioApiResponse =
         execute("POST", path, payload.toString(), timeoutMs)
 
+    fun putBlocking(path: String, payload: JSONObject, timeoutMs: Int = 45_000): StudioApiResponse =
+        execute("PUT", path, payload.toString(), timeoutMs)
+
     fun deleteBlocking(path: String, timeoutMs: Int = 45_000): StudioApiResponse =
         execute("DELETE", path, null, timeoutMs)
 
@@ -112,6 +115,14 @@ object StudioApiClient {
         timeoutMs: Int = 45_000,
     ): StudioApiResponse = withContext(Dispatchers.IO) {
         postBlocking(path, payload, timeoutMs)
+    }
+
+    suspend fun put(
+        path: String,
+        payload: JSONObject,
+        timeoutMs: Int = 45_000,
+    ): StudioApiResponse = withContext(Dispatchers.IO) {
+        putBlocking(path, payload, timeoutMs)
     }
 
     suspend fun delete(path: String, timeoutMs: Int = 45_000): StudioApiResponse =
