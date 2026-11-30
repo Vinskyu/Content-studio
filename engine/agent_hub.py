@@ -420,11 +420,22 @@ def test_model(provider, model=""):
 
     from engine import llm_hub
 
+    provider = (provider or "").lower().strip()
+    if provider not in AGENT_ORDER:
+        # Hanya agen resmi yang boleh diuji dari Agent Hub.
+        return {
+            "ok": False,
+            "provider": provider,
+            "model": "",
+            "requested_model": model or "",
+            "latency_ms": 0,
+            "error": f"Provider {provider or '-'} bukan agen resmi Agent Hub",
+        }
     started = time.time()
     try:
         result = llm_hub.run_agent_turn(
             "Balas dengan satu kata: siap.",
-            provider=(provider or "auto").lower(),
+            provider=provider,
             model=model or None,
             mode="fast",
         )
