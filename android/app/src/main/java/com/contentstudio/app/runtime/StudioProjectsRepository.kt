@@ -95,6 +95,22 @@ data class AgentHubState(
     }
 }
 
+data class CallHistoryEntry(
+    val at: String = "",
+    val provider: String = "",
+    val model: String = "",
+    val taskType: String = "",
+    val tokens: Int = 0,
+    val status: String = "",
+    val latencyMs: Int = 0,
+    val reason: String = "",
+)
+
+data class QueueState(
+    val message: String = "",
+    val waiting: Int = 0,
+)
+
 data class TestModelResult(
     val ok: Boolean,
     val provider: String,
@@ -420,6 +436,55 @@ object StudioProjectsRepository {
         )
         _agents.value = next
         return next
+    }
+
+    /** 100 panggilan model terakhir; tidak pernah memuat kunci API. */
+    fun callHistory(): List<CallHistoryEntry> {
+        val res = StudioApiClient.getBlocking("/api/agent/history", 30_000)
+        val arr = res.optJSONArray("entries") ?: return emptyList()
+        val out = mutableListOf<CallHistoryEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out.add(
+                CallHistoryEntry(
+                    at = obj.optString("at"),
+                    provider = obj.optString("provider"),
+                    model = obj.optString("model"),
+                    taskType = obj.optString("task_type"),
+                    tokens = obj.optInt("tokens"),
+                    status = obj.optString("status"),
+                    latencyMs = obj.optInt("latency_ms"),
+                    reason = obj.optString("reason"),
+                ),
+            )
+        }
+        return out
+    }
+
+    fun callHistorySummary(): String {
+        val res = StudioApiClient.getBlocking("/api/agent/history/summary", 30_000)
+        return res.optString("summary")
+    }
+
+    /** Status antrean tunda: pesan inline di chat + jumlah item menunggu. */
+    fun queueStatus(): QueueState {
+        val res = StudioApiClient.getBlocking("/api/agent/queue", 20_000)
+        if (!res.isOk) return QueueState()
+        return QueueState(
+            message = res.optString("message"),
+            waiting = res.optInt("waiting"),
+        )
+    }
+
+    fun cancelQueue(): Int {
+        val res = StudioApiClient.postBlocking("/api/agent/queue/cancel", JSONObject(), 30_000)
+        return if (res.isOk) res.optInt("cancelled") else 0
+    }
+
+    /** Dipanggil foreground service: kirim tepat satu panggilan bila sudah waktunya. */
+    fun drainQueue(): Boolean {
+        val res = StudioApiClient.postBlocking("/api/agent/queue/drain", JSONObject(), 240_000)
+        return res.isOk && res.optInt("sent") == 1
     }
 
     /** Tombol Segarkan di sheet Agent · Model: ambil ulang daftar /models. */

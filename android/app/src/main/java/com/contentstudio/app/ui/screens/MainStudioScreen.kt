@@ -78,6 +78,7 @@ sealed interface StudioNavState {
     ) : StudioNavState
     data object Settings : StudioNavState
     data object ApiKeys : StudioNavState
+    data object CallHistory : StudioNavState
     data object Extensions : StudioNavState
 }
 
@@ -259,6 +260,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 StudioNavState.Settings -> SettingsScreen(
                     onBack = { stack.removeAt(stack.lastIndex) },
                     onOpenApiKeys = { open(StudioNavState.ApiKeys) },
+                    onOpenCallHistory = { open(StudioNavState.CallHistory) },
                     onOpenExtensions = { open(StudioNavState.Extensions) },
                     onOpenVoiceover = {
                         open(
@@ -273,6 +275,10 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 )
 
                 StudioNavState.ApiKeys -> ApiKeysScreen(
+                    onBack = { stack.removeAt(stack.lastIndex) },
+                )
+
+                StudioNavState.CallHistory -> CallHistoryScreen(
                     onBack = { stack.removeAt(stack.lastIndex) },
                 )
 

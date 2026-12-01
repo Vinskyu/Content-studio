@@ -223,6 +223,8 @@ data class HubMeta(
     val tokens: Int = 0,
     val latencyMs: Long = 0L,
     val switchedFrom: String = "",
+    val notice: String = "",
+    val backupModel: Boolean = false,
 )
 
 data class HubModelOption(
@@ -262,6 +264,7 @@ data class HubSettingsSnapshot(
     val activeModel: String = "smart-auto",
     val effort: String = "medium",
     val autoFallback: Boolean = true,
+    val autoSwitchOnFailure: Boolean = true,
     val keysMasked: Map<String, String> = emptyMap(),
     val configured: Map<String, Boolean> = emptyMap(),
     val customBaseUrl: String = "",
@@ -2130,6 +2133,7 @@ object LinuxRuntimeManager {
             activeModel = obj.optString("active_model", "smart-auto"),
             effort = obj.optString("reasoning_effort", "medium"),
             autoFallback = obj.optBoolean("auto_fallback", true),
+            autoSwitchOnFailure = obj.optBoolean("auto_switch_on_failure", true),
             keysMasked = masked,
             configured = configured,
             customBaseUrl = custom.optString("base_url", ""),
@@ -2330,6 +2334,8 @@ object LinuxRuntimeManager {
                                             tokens = obj.optInt("tokens", 0),
                                             latencyMs = obj.optLong("latencyMs", 0L),
                                             switchedFrom = obj.optString("switchedFrom", ""),
+                                            notice = obj.optString("notice", ""),
+                                            backupModel = obj.optBoolean("backupModel", false),
                                         )
                                     )
                                 } else if (currentEvent == "suggestions" || type == "suggestions") {

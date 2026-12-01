@@ -111,6 +111,16 @@ fun ProjectChatScreen(
         if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
     }
 
+    // Status antrean inline di chat (tanpa dialog) + tombol Batal.
+    var queueMessage by remember { mutableStateOf("") }
+    LaunchedEffect(branch) {
+        while (true) {
+            val status = withContext(Dispatchers.IO) { StudioProjectsRepository.queueStatus() }
+            queueMessage = status.message
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
+
     fun send() {
         val text = draft.trim()
         if (text.isBlank() || isStreaming || !agentReady) return
@@ -248,6 +258,28 @@ fun ProjectChatScreen(
                                                 color = DS.AccentDanger,
                                             )
                                         }
+                                        if (meta.notice.isNotBlank()) {
+                                            Text(
+                                                text = meta.notice,
+                                                style = DS.TypeMeta,
+                                                color = DS.TextMuted,
+                                            )
+                                        }
+                                        if (meta.backupModel) {
+                                            StudioTextAction(
+                                                text = "Tingkatkan dengan model besar",
+                                                onClick = {
+                                                    val lastUser = messages.lastOrNull { it.isUser }?.text
+                                                        ?: return@StudioTextAction
+                                                    ChatController.setHubSelection(
+                                                        "auto",
+                                                        "smart-auto",
+                                                        "high",
+                                                    )
+                                                    ChatController.sendMessage(lastUser, branch)
+                                                },
+                                            )
+                                        }
                                         val requested = ChatController.hubModel.value
                                         if (requested.isNotBlank() && requested != "smart-auto" &&
                                             meta.model.isNotBlank() && requested != meta.model
@@ -290,6 +322,31 @@ fun ProjectChatScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (queueMessage.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DS.BgSurface)
+                    .padding(horizontal = DS.Space16, vertical = DS.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+            ) {
+                Text(
+                    text = queueMessage,
+                    style = DS.TypeMeta,
+                    color = DS.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                StudioTextAction(
+                    text = "Batal",
+                    onClick = {
+                        queueMessage = ""
+                        scope.launch(Dispatchers.IO) { StudioProjectsRepository.cancelQueue() }
+                    },
+                )
             }
         }
 

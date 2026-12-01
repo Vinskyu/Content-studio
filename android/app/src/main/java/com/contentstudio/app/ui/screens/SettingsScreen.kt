@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.contentstudio.app.runtime.StudioRepository
+import com.contentstudio.app.ui.theme.StudioChoiceRow
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioListRow
 import com.contentstudio.app.ui.theme.StudioRowDivider
@@ -25,6 +26,7 @@ import com.contentstudio.app.ui.theme.StudioSheetTitle
 import com.contentstudio.app.ui.theme.StudioStatusDot
 import com.contentstudio.app.ui.theme.StudioTopBar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val DS = StudioDesignSystem
@@ -35,12 +37,16 @@ fun SettingsScreen(
     onOpenApiKeys: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenVoiceover: () -> Unit,
+    onOpenCallHistory: () -> Unit = {},
 ) {
     val status by StudioRepository.runtimeStatus.collectAsState()
+    val models by StudioRepository.modelsState.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var showRuntime by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { StudioRepository.refreshRuntime() }
+        withContext(Dispatchers.IO) { StudioRepository.refreshModels() }
     }
 
     Column(
@@ -66,6 +72,22 @@ fun SettingsScreen(
         StudioListRow(
             title = "Voiceover cepat",
             onClick = onOpenVoiceover,
+        )
+        StudioRowDivider()
+        StudioListRow(
+            title = "Riwayat panggilan",
+            subtitle = "Agen · 100 panggilan terakhir",
+            onClick = onOpenCallHistory,
+        )
+        StudioRowDivider()
+        StudioChoiceRow(
+            label = "Pindah otomatis saat gagal",
+            selected = models.autoSwitchOnFailure,
+            onClick = {
+                scope.launch {
+                    StudioRepository.setAutoSwitchOnFailure(!models.autoSwitchOnFailure)
+                }
+            },
         )
         StudioRowDivider()
         StudioListRow(

@@ -4859,6 +4859,58 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ── Antrean tunda otomatis (Fase D) ──────────────────────────────────────
+  if (req.method === 'GET' && pathname === '/api/agent/queue') {
+    try {
+      const status = await runStudioPython(['engine/request_queue.py'], 30000);
+      return sendJson(res, 200, { status: 'ok', ...status });
+    } catch (e) {
+      return sendJson(res, 200, { status: 'ok', waiting: 0, running: 0, message: '', items: [] });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/agent/queue/cancel') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const args = ['engine/request_queue.py', 'cancel'];
+    if (body && body.id) args.push(String(body.id));
+    try {
+      const result = await runStudioPython(args, 30000);
+      return sendJson(res, 200, { status: 'ok', ...result });
+    } catch (e) {
+      return sendJson(res, 200, { status: 'ok', cancelled: 0 });
+    }
+  }
+
+  // Kirim tepat satu panggilan untuk item yang sudah waktunya.
+  if (req.method === 'POST' && pathname === '/api/agent/queue/drain') {
+    try {
+      const result = await runStudioPython(['engine/request_queue.py', 'drain'], 240000);
+      return sendJson(res, 200, { status: 'ok', ...result });
+    } catch (e) {
+      return sendJson(res, 200, { status: 'ok', sent: 0, error: e.message || '' });
+    }
+  }
+
+  // ── Riwayat panggilan (Fase E) ───────────────────────────────────────────
+  if (req.method === 'GET' && pathname === '/api/agent/history') {
+    try {
+      const data = await runStudioPython(['engine/call_history.py'], 30000);
+      return sendJson(res, 200, { status: 'ok', ...data });
+    } catch (e) {
+      return sendJson(res, 200, { status: 'ok', count: 0, entries: [], summary: '' });
+    }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/agent/history/summary') {
+    try {
+      const data = await runStudioPython(['engine/call_history.py', 'summary'], 30000);
+      return sendJson(res, 200, { status: 'ok', ...data });
+    } catch (e) {
+      return sendJson(res, 200, { status: 'ok', summary: 'Belum ada panggilan model.' });
+    }
+  }
+
   if (req.method === 'POST' && pathname === '/api/settings/providers/test-model') {
     let body = {};
     try { body = await readJsonBody(req); } catch (_) {}

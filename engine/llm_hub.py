@@ -1113,6 +1113,9 @@ def run_agent_turn(
                            max_tokens=compacted.get("max_tokens") or 4096,
                            on_delta=on_delta, cfg=cfg, timeout=timeout)
 
+    from engine import request_queue as rq
+
+    backup_model = False
     try:
         outcome = qg.run(
             candidates, _invoke,
@@ -1127,8 +1130,50 @@ def run_agent_turn(
         raise HubError(exc.status, str(exc), exc.provider or route.get("provider", ""),
                        exc.retry_after) from exc
     except qg.GovernorBusy as exc:
-        raise HubError(0, str(exc), exc.provider or route.get("provider", ""),
-                       max(1, exc.wait_seconds or 1)) from exc
+        outcome = None
+        policy = model_policy.queue_policy()
+        # Degradasi halus: tugas berat boleh dikerjakan model cepat terbaik bila
+        # tunggu melewati ambang, ditandai "Model cadangan".
+        if (not manual and model_policy.task_kind(profile.get("task_type")) == "heavy"
+                and int(exc.wait_seconds or 0) >= int(policy["degrade_after_seconds"])):
+            fast_candidates = qg.shortlist(cfg, None, None, profile, "fast_chat")
+            if fast_candidates:
+                try:
+                    outcome = qg.run(fast_candidates, _invoke, task_type="fast_chat",
+                                     manual=False, allow_fallback=allow_fallback,
+                                     conversation_id=session_id or workspace or "")
+                    backup_model = True
+                except Exception:
+                    outcome = None
+        if outcome is None:
+            item = rq.enqueue(
+                user_prompt, workspace=workspace, session_id=session_id or "",
+                task_type=profile.get("task_type") or "fast_chat",
+                provider=exc.provider or route.get("provider") or "",
+                model=route.get("model") or "", wait_seconds=int(exc.wait_seconds or 0),
+                attachments=attachments,
+            )
+            message = str((item or {}).get("message") or exc)
+            meta = {"mode": "auto" if (provider or "auto").lower() == "auto" else "manual",
+                    "taskType": profile.get("task_type"), "provider": "", "model": "",
+                    "queued": True, "notice": message}
+            _emit_meta(meta)
+            if event_callback:
+                try:
+                    event_callback({"type": "meta", **meta})
+                except Exception:
+                    pass
+            return {
+                "status": "queued",
+                "queued": True,
+                "reply": message,
+                "provider": "",
+                "model": "",
+                "task_type": profile.get("task_type"),
+                "queue": (item or {}).get("id") or "",
+                "meta": meta,
+                "steps": [],
+            }
 
     result = outcome.get("result") or {}
     switched_from = str(outcome.get("switched_from") or "")
@@ -1175,7 +1220,10 @@ def run_agent_turn(
         "switchedFrom": switched_from,
         "waitedSeconds": outcome.get("waited_seconds") or 0,
         "partial": bool(result.get("partial")),
-        "notice": _outcome_notice(switched_from, used_provider, outcome.get("waited_seconds") or 0),
+        "backupModel": backup_model,
+        "notice": ("Model cadangan: " if backup_model else "") + _outcome_notice(
+            switched_from, used_provider, outcome.get("waited_seconds") or 0),
+        "upgradeAction": "Tingkatkan dengan model besar" if backup_model else "",
     }
     _emit_meta(meta)
     if event_callback:
@@ -1189,6 +1237,7 @@ def run_agent_turn(
         "reply": reply or "Permintaan telah diproses.",
         "provider": used_provider,
         "model": used_model,
+        "backup_model": backup_model,
         "task_type": profile.get("task_type"),
         "meta": meta,
         "steps": [{"tool": s.split(":")[0], "status": "done", "detail": s[:160]} for s in tool_steps],

@@ -16,9 +16,25 @@ class StudioForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "contentstudio_runtime"
         private const val NOTIFICATION_ID = 101
+        private const val DRAIN_INTERVAL_MS = 15_000L
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private val queueHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // Antrean tunda dilanjutkan otomatis selama aplikasi berjalan di background.
+    private val queueDrainTask = object : Runnable {
+        override fun run() {
+            Thread {
+                try {
+                    StudioProjectsRepository.drainQueue()
+                } catch (_: Exception) {
+                }
+            }.start()
+            queueHandler.postDelayed(this, DRAIN_INTERVAL_MS)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -32,7 +48,14 @@ class StudioForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        queueHandler.removeCallbacks(queueDrainTask)
+        queueHandler.postDelayed(queueDrainTask, DRAIN_INTERVAL_MS)
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        queueHandler.removeCallbacks(queueDrainTask)
+        super.onDestroy()
     }
 
     private fun createNotificationChannel() {

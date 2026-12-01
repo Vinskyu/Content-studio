@@ -22,6 +22,7 @@ data class ModelsState(
     val activeModel: String = "smart-auto",
     val effort: String = "medium",
     val autoFallback: Boolean = true,
+    val autoSwitchOnFailure: Boolean = true,
     val verified: List<VerifiedModel> = emptyList(),
     val configuredProviders: Set<String> = emptySet(),
     val loading: Boolean = false,
@@ -130,6 +131,7 @@ object StudioRepository {
                 activeModel = snapshot.activeModel.ifBlank { "smart-auto" },
                 effort = snapshot.effort.ifBlank { "medium" },
                 autoFallback = snapshot.autoFallback,
+                autoSwitchOnFailure = snapshot.autoSwitchOnFailure,
                 verified = verified.distinctBy { it.provider to it.id },
                 configuredProviders = snapshot.configured.filterValues { it }.keys,
                 loading = false,
@@ -228,6 +230,14 @@ object StudioRepository {
             scope.launch { refreshModels() }
             res.body
         }
+
+    /** Sakelar "Pindah otomatis saat gagal" (default aktif). */
+    suspend fun setAutoSwitchOnFailure(enabled: Boolean): JSONObject = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply { put("auto_switch_on_failure", enabled) }
+        val res = StudioApiClient.postBlocking("/api/settings/providers", payload)
+        _modelsState.value = _modelsState.value.copy(autoSwitchOnFailure = enabled)
+        res.body
+    }
 
     suspend fun testAndSaveProvider(
         provider: String,
