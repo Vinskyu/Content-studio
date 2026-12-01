@@ -49,8 +49,8 @@ class NvidiaFreeAllowListTest(unittest.TestCase):
         allow = model_policy.free_access("nvidia")["auto_allow"]
         deepseek = [m for m in allow if m.startswith("deepseek-ai/")]
         self.assertIn("deepseek-ai/deepseek-v4-flash", allow)
-        self.assertIn("deepseek-ai/deepseek-v4-pro", allow)
-        self.assertGreaterEqual(len(deepseek), 4)
+        self.assertIn("deepseek-ai/deepseek-v4-pro-0813", allow)
+        self.assertGreaterEqual(len(deepseek), 3)
 
     def test_listed_model_is_free_and_auto_eligible(self):
         model = "deepseek-ai/deepseek-v4-flash"

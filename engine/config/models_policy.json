@@ -115,9 +115,7 @@
       "pricing_known": true,
       "auto_allow": [
         "gemini-3.8-flash",
-        "gemini-3.7-flash",
         "gemini-3.6-flash",
-        "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite"
       ]
@@ -129,7 +127,6 @@
       "auto_allow": [
         "deepseek-ai/deepseek-v4-flash",
         "deepseek-ai/deepseek-v4-flash-0731",
-        "deepseek-ai/deepseek-v4-pro",
         "deepseek-ai/deepseek-v4-pro-0813",
         "moonshotai/kimi-k3.1-pro",
         "mistralai/mistral-large-4-1t-a52b",
@@ -150,10 +147,10 @@
     }
   },
   "free_access_sources": {
-    "groq": "https://console.groq.com/docs/rate-limits (free plan: openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b)",
-    "gemini": "https://ai.google.dev/gemini-api/docs/pricing (Free Tier: gemini-3.8-flash, 3.7/3.6-flash, 3.5-flash, 3.5/3.1-flash-lite)",
-    "openrouter": "https://openrouter.ai/docs/guides/routing/model-variants/free (ID berakhiran :free; pricing prompt & completion 0)",
-    "nvidia": "https://build.nvidia.com/models (katalog NIM, filter Free Endpoint) + https://integrate.api.nvidia.com/v1/models (daftar ID yang dilayani), diakses 2026-12-01; FAQ build.nvidia.com: semua model di katalog gratis untuk prototipe dengan batas rate, tanpa tagihan per token",
+    "groq": "https://console.groq.com/docs/rate-limits (tabel Free Plan, diakses 2026-12-01: openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b)",
+    "gemini": "https://ai.google.dev/gemini-api/docs/pricing (tabel Free Tier, diakses 2026-12-01: gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite)",
+    "openrouter": "https://openrouter.ai/docs/guides/routing/model-variants/free (diakses 2026-12-01: ID berakhiran :free; pricing prompt & completion 0)",
+    "nvidia": "https://build.nvidia.com/models (katalog NIM, filter Free Endpoint) + https://integrate.api.nvidia.com/v1/models (daftar ID yang dilayani), diakses 2026-12-01; FAQ build.nvidia.com: semua model di katalog gratis untuk prototipe dengan batas rate, tanpa tagihan per token; catatan: halaman DeepSeek V4 per 2026-12-01 menandai Free Endpoint sebagai Deprecated",
     "antigravity": "CLI bawaan lokal, tanpa penagihan per token"
   },
   "thinking": {
