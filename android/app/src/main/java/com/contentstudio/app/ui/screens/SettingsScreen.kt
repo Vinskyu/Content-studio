@@ -80,16 +80,6 @@ fun SettingsScreen(
             onClick = onOpenCallHistory,
         )
         StudioRowDivider()
-        StudioChoiceRow(
-            label = "Pindah otomatis saat gagal",
-            selected = models.autoSwitchOnFailure,
-            onClick = {
-                scope.launch {
-                    StudioRepository.setAutoSwitchOnFailure(!models.autoSwitchOnFailure)
-                }
-            },
-        )
-        StudioRowDivider()
         StudioListRow(
             title = "Ekstensi",
             onClick = onOpenExtensions,

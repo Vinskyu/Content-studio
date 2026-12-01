@@ -42,3 +42,4 @@ config/models_cache.json
 config/quota_state.json
 config/queue.json
 config/call_history.json
+config/model_flags.json

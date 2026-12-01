@@ -64,7 +64,25 @@ data class IdeaBriefResult(
 data class AgentModel(
     val id: String,
     val label: String,
-)
+    val freeClass: String = "unproven",
+    val freeLabel: String = "",
+    val suspect: Boolean = false,
+    val paidForAccount: Boolean = false,
+    val thinkingSupported: Boolean = false,
+) {
+    /** Lencana jujur: Gratis / Berbayar / Belum terbukti gratis + penanda. */
+    val badge: String
+        get() {
+            val base = freeLabel.ifBlank {
+                if (freeClass == "paid") "Berbayar" else "Belum terbukti gratis"
+            }
+            return when {
+                paidForAccount -> "$base · ditagih akun ini"
+                suspect -> "$base · perlu dicurigai"
+                else -> base
+            }
+        }
+}
 
 data class AgentInfo(
     val id: String,
@@ -84,6 +102,12 @@ data class AgentHubState(
     val loading: Boolean = false,
     val error: String? = null,
     val lastSync: String = "",
+    val autoFree: Boolean = true,
+    val thinking: String = "auto",
+    val freeReady: Int = 0,
+    val freePerTier: Map<String, Int> = emptyMap(),
+    val freeWarnings: List<String> = emptyList(),
+    val paidConfirmed: List<String> = emptyList(),
 ) {
     fun strongestReady(): Pair<AgentInfo, AgentModel>? {
         for (agent in agents) {
@@ -392,9 +416,11 @@ object StudioProjectsRepository {
         put("points", arr)
     }
 
-    fun refreshAgents(): AgentHubState {
+    fun refreshAgents(project: String = ""): AgentHubState {
         _agents.value = _agents.value.copy(loading = true, error = null)
-        val res = StudioApiClient.getBlocking("/api/agents", 60_000)
+        val path = if (project.isBlank()) "/api/agents" else
+            "/api/agents?project=" + java.net.URLEncoder.encode(project, "UTF-8")
+        val res = StudioApiClient.getBlocking(path, 60_000)
         val arr = res.optJSONArray("agents")
         if (arr == null) {
             val next = _agents.value.copy(
@@ -412,7 +438,17 @@ object StudioProjectsRepository {
             if (modelsArr != null) {
                 for (m in 0 until modelsArr.length()) {
                     val mo = modelsArr.optJSONObject(m) ?: continue
-                    models.add(AgentModel(mo.optString("id"), mo.optString("label", mo.optString("id"))))
+                    models.add(
+                        AgentModel(
+                            id = mo.optString("id"),
+                            label = mo.optString("label", mo.optString("id")),
+                            freeClass = mo.optString("free", "unproven"),
+                            freeLabel = mo.optString("freeLabel", ""),
+                            suspect = mo.optBoolean("suspect", false),
+                            paidForAccount = mo.optBoolean("paidForAccount", false),
+                            thinkingSupported = mo.optBoolean("thinking", false),
+                        )
+                    )
                 }
             }
             val quota = obj.optJSONObject("quota")
@@ -428,11 +464,29 @@ object StudioProjectsRepository {
                 ),
             )
         }
+        val summary = res.optJSONObject("freeSummary")
+        val tiersObj = summary?.optJSONObject("perTier")
+        val tiers = mutableMapOf<String, Int>()
+        tiersObj?.keys()?.forEach { key -> tiers[key] = tiersObj.optInt(key, 0) }
+        val warnings = mutableListOf<String>()
+        summary?.optJSONArray("warnings")?.let { arr ->
+            for (i in 0 until arr.length()) warnings.add(arr.optString(i))
+        }
+        val paidConfirmed = mutableListOf<String>()
+        res.optJSONArray("paidConfirmed")?.let { arr ->
+            for (i in 0 until arr.length()) paidConfirmed.add(arr.optString(i))
+        }
         val next = AgentHubState(
             agents = list,
             loading = false,
             error = null,
             lastSync = res.optString("last_sync"),
+            autoFree = res.optBoolean("autoFree", true),
+            thinking = res.optString("thinking", "auto"),
+            freeReady = summary?.optInt("ready", 0) ?: 0,
+            freePerTier = tiers,
+            freeWarnings = warnings,
+            paidConfirmed = paidConfirmed,
         )
         _agents.value = next
         return next
@@ -504,6 +558,25 @@ object StudioProjectsRepository {
             "/api/projects/$project/agent",
             JSONObject().put("agent", agent).put("model", model),
         )
+        return res.body
+    }
+
+    /** Sakelar Auto gratis + tingkat pemikiran, tersimpan per proyek. */
+    fun saveAgentOptions(
+        project: String,
+        agent: String,
+        model: String,
+        autoFree: Boolean,
+        thinking: String,
+        confirmPaid: Boolean = false,
+    ): JSONObject {
+        val payload = JSONObject()
+            .put("agent", agent)
+            .put("model", model)
+            .put("auto_free", autoFree)
+            .put("thinking", thinking)
+        if (confirmPaid) payload.put("confirm_paid", true)
+        val res = StudioApiClient.postBlocking("/api/projects/$project/agent", payload)
         return res.body
     }
 

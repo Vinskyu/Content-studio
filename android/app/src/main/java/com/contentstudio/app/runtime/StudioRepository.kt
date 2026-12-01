@@ -21,8 +21,8 @@ data class ModelsState(
     val activeProvider: String = "auto",
     val activeModel: String = "smart-auto",
     val effort: String = "medium",
-    val autoFallback: Boolean = true,
-    val autoSwitchOnFailure: Boolean = true,
+    val autoFree: Boolean = true,
+    val thinking: String = "auto",
     val verified: List<VerifiedModel> = emptyList(),
     val configuredProviders: Set<String> = emptySet(),
     val loading: Boolean = false,
@@ -130,8 +130,8 @@ object StudioRepository {
                 activeProvider = snapshot.activeProvider.ifBlank { "auto" },
                 activeModel = snapshot.activeModel.ifBlank { "smart-auto" },
                 effort = snapshot.effort.ifBlank { "medium" },
-                autoFallback = snapshot.autoFallback,
-                autoSwitchOnFailure = snapshot.autoSwitchOnFailure,
+                autoFree = snapshot.autoFree,
+                thinking = snapshot.thinking,
                 verified = verified.distinctBy { it.provider to it.id },
                 configuredProviders = snapshot.configured.filterValues { it }.keys,
                 loading = false,
@@ -218,7 +218,6 @@ object StudioRepository {
                 put("active_provider", cleanProvider)
                 put("active_model", cleanModel)
                 put("reasoning_effort", effort ?: _modelsState.value.effort)
-                put("auto_fallback", _modelsState.value.autoFallback)
             }
             val res = StudioApiClient.postBlocking("/api/settings/providers", payload)
             _modelsState.value = _modelsState.value.copy(
@@ -230,14 +229,6 @@ object StudioRepository {
             scope.launch { refreshModels() }
             res.body
         }
-
-    /** Sakelar "Pindah otomatis saat gagal" (default aktif). */
-    suspend fun setAutoSwitchOnFailure(enabled: Boolean): JSONObject = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply { put("auto_switch_on_failure", enabled) }
-        val res = StudioApiClient.postBlocking("/api/settings/providers", payload)
-        _modelsState.value = _modelsState.value.copy(autoSwitchOnFailure = enabled)
-        res.body
-    }
 
     suspend fun testAndSaveProvider(
         provider: String,

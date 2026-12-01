@@ -59,7 +59,8 @@ def _save(entries: List[Dict[str, Any]]) -> bool:
 
 def record(provider: str, model: str = "", task_type: str = "", tokens: int = 0,
            status: str = "ok", latency_ms: int = 0, reason: str = "",
-           calls: int = 1) -> Dict[str, Any]:
+           calls: int = 1, reported_model: str = "",
+           serving_provider: str = "") -> Dict[str, Any]:
     """Catat satu panggilan; hanya metadata, tanpa kunci/header."""
     entry = {
         "at": datetime.now().replace(microsecond=0).isoformat(sep=" "),
@@ -72,6 +73,8 @@ def record(provider: str, model: str = "", task_type: str = "", tokens: int = 0,
         "latency_ms": int(latency_ms or 0),
         "reason": str(reason or "")[:200],
         "calls": int(calls or 1),
+        "reported_model": str(reported_model or "")[:120],
+        "serving_provider": str(serving_provider or "")[:60],
     }
     entries = load_history()
     entries.append(entry)

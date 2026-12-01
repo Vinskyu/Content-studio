@@ -265,6 +265,13 @@ fun ProjectChatScreen(
                                                 color = DS.TextMuted,
                                             )
                                         }
+                                        if (meta.action == "disable_auto") {
+                                            StudioTextAction(
+                                                text = meta.actionLabel
+                                                    .ifBlank { "Matikan Auto untuk memilih manual" },
+                                                onClick = { onOpenAgentPicker() },
+                                            )
+                                        }
                                         if (meta.backupModel) {
                                             StudioTextAction(
                                                 text = "Tingkatkan dengan model besar",

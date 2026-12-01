@@ -225,6 +225,11 @@ data class HubMeta(
     val switchedFrom: String = "",
     val notice: String = "",
     val backupModel: Boolean = false,
+    val reportedModel: String = "",
+    val servingProvider: String = "",
+    val modelMismatch: Boolean = false,
+    val action: String = "",
+    val actionLabel: String = "",
 )
 
 data class HubModelOption(
@@ -235,6 +240,12 @@ data class HubModelOption(
     val reasoning: Boolean = false,
     val coding: Boolean = false,
     val speed: String = "fast",
+    val freeClass: String = "unproven",
+    val freeLabel: String = "",
+    val provenFree: Boolean = false,
+    val suspect: Boolean = false,
+    val paidForAccount: Boolean = false,
+    val thinking: Boolean = false,
 )
 
 data class HubProviderInfo(
@@ -263,8 +274,8 @@ data class HubSettingsSnapshot(
     val activeProvider: String = "auto",
     val activeModel: String = "smart-auto",
     val effort: String = "medium",
-    val autoFallback: Boolean = true,
-    val autoSwitchOnFailure: Boolean = true,
+    val autoFree: Boolean = true,
+    val thinking: String = "auto",
     val keysMasked: Map<String, String> = emptyMap(),
     val configured: Map<String, Boolean> = emptyMap(),
     val customBaseUrl: String = "",
@@ -2132,8 +2143,8 @@ object LinuxRuntimeManager {
             activeProvider = obj.optString("active_provider", "auto"),
             activeModel = obj.optString("active_model", "smart-auto"),
             effort = obj.optString("reasoning_effort", "medium"),
-            autoFallback = obj.optBoolean("auto_fallback", true),
-            autoSwitchOnFailure = obj.optBoolean("auto_switch_on_failure", true),
+            autoFree = obj.optBoolean("auto_free", true),
+            thinking = obj.optString("thinking", "auto"),
             keysMasked = masked,
             configured = configured,
             customBaseUrl = custom.optString("base_url", ""),
@@ -2146,6 +2157,27 @@ object LinuxRuntimeManager {
             lastSync = obj.optString("last_sync", ""),
         )
     }
+
+    /** Katalog Agent Hub per proyek: sakelar Auto gratis, lencana, ringkasan tier. */
+    suspend fun getAgentCatalog(project: String): JSONObject? = withContext(Dispatchers.IO) {
+        try {
+            val suffix = if (project.isBlank()) "" else
+                "?project=" + java.net.URLEncoder.encode(project, "UTF-8")
+            httpRequest("GET", "/api/agents" + suffix, timeoutMs = 90000)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Simpan pilihan agen per proyek (auto_free, thinking, model manual). */
+    suspend fun saveProjectAgent(project: String, payload: JSONObject): JSONObject? =
+        withContext(Dispatchers.IO) {
+            try {
+                httpRequest("POST", "/api/projects/$project/agent", payload.toString(), timeoutMs = 45000)
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     suspend fun getHubModels(): HubSettingsSnapshot? = withContext(Dispatchers.IO) {
         try {
@@ -2336,6 +2368,11 @@ object LinuxRuntimeManager {
                                             switchedFrom = obj.optString("switchedFrom", ""),
                                             notice = obj.optString("notice", ""),
                                             backupModel = obj.optBoolean("backupModel", false),
+                                        reportedModel = obj.optString("reportedModel", ""),
+                                        servingProvider = obj.optString("servingProvider", ""),
+                                        modelMismatch = obj.optBoolean("modelMismatch", false),
+                                        action = obj.optString("action", ""),
+                                        actionLabel = obj.optString("actionLabel", ""),
                                         )
                                     )
                                 } else if (currentEvent == "suggestions" || type == "suggestions") {

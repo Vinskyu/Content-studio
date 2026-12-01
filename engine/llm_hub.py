@@ -39,7 +39,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 from engine import context_manager as cm
+from engine import model_ledger
 from engine import model_policy
+from engine import project_prefs
 from engine import provider_config as pc
 from engine import quota_governor as qg
 from engine import task_router as tr
@@ -583,6 +585,8 @@ def _parse_openai_response(data: Dict[str, Any]) -> Dict[str, Any]:
         "tool_calls": tool_calls,
         "tokens": int(usage.get("total_tokens") or 0),
         "model": str(data.get("model") or ""),
+        # OpenRouter menyertakan penyedia yang benar-benar melayani permintaan.
+        "provider": str(data.get("provider") or ""),
     }
 
 
@@ -648,9 +652,58 @@ def _execute_tool(name: str, args: Dict[str, Any]) -> str:
         return f"[ERR] Tool {name} gagal: {exc}"
 
 
+def _apply_thinking(payload: Dict[str, Any], provider: str, model: str,
+                    level: str) -> Dict[str, Any]:
+    """Petakan tingkat pemikiran ke parameter provider sesuai dokumentasi resmi.
+
+    Model yang tidak mendukung tidak dikirimi parameter apa pun (tanpa galat).
+    Sumber pemetaan tercatat di `thinking.providers[*].source` pada
+    engine/config/models_policy.json.
+    """
+    order = model_policy.thinking_policy()["order"]
+    level = str(level or "").lower()
+    support = model_policy.thinking_support(provider, model)
+    style = str(support.get("style") or "none")
+    if style == "none" or level not in order:
+        return {"applied": False, "style": style, "level": ""}
+    mid = str(model or "").lower()
+    gemini_level = {"off": "minimal", "low": "low", "medium": "medium", "high": "high"}
+    gemini_budget = {"off": 0, "low": 1024, "medium": 4096, "high": 8192}
+    if style == "gemini_thinking":
+        gen = payload.setdefault("generationConfig", {})
+        if mid.startswith("gemini-3") or mid.startswith("gemini-4"):
+            gen["thinkingConfig"] = {"thinkingLevel": gemini_level[level]}
+        else:
+            gen["thinkingConfig"] = {"thinkingBudget": gemini_budget[level]}
+    elif style == "openai_reasoning_effort":
+        if level == "off":
+            if mid.startswith("qwen/qwen3"):
+                payload["reasoning_effort"] = "none"
+            else:
+                # gpt-oss Groq tidak punya mode mati: parameter dihilangkan.
+                return {"applied": False, "style": style, "level": ""}
+        else:
+            payload["reasoning_effort"] = level
+    elif style == "openrouter_reasoning":
+        payload["reasoning"] = {"enabled": False} if level == "off" else {"effort": level}
+    else:
+        return {"applied": False, "style": style, "level": ""}
+    return {"applied": True, "style": style, "level": level}
+
+
+def _openrouter_provider_prefs() -> Dict[str, Any]:
+    """Preferensi resmi OpenRouter: tanpa fallback penyedia, kuantisasi dibatasi.
+
+    Sumber: https://openrouter.ai/docs/guides/routing/provider-selection
+    (`provider.allow_fallbacks`, `provider.quantizations`, `provider.require_parameters`).
+    """
+    return {"allow_fallbacks": False, "require_parameters": True,
+            "quantizations": ["fp16", "bf16"]}
+
+
 def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt: str,
                 attachments: Optional[List[str]] = None, effort: str = "medium",
-                max_tokens: int = 4096, tools: bool = True,
+                max_tokens: int = 4096, tools: bool = True, thinking: str = "",
                 on_delta: Optional[Callable[[str], None]] = None,
                 cfg: Optional[Dict[str, Any]] = None,
                 timeout: float = 180.0) -> Dict[str, Any]:
@@ -680,16 +733,16 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
         if tools:
             payload["tools"] = TOOL_SCHEMAS
             payload["tool_choice"] = "auto"
+        if provider == "openrouter":
+            payload["provider"] = _openrouter_provider_prefs()
 
-    if effort in ("low", "medium", "high"):
-        if provider == "gemini":
-            if "2.5-pro" in model or ("2.5-flash" in model and "lite" not in model):
-                payload.setdefault("generationConfig", {})["thinkingConfig"] = {
-                    "thinkingBudget": {"low": 1024, "medium": 4096, "high": 8192}[effort]
-                }
-        else:
-            payload["reasoning_effort"] = effort
+    level = str(thinking or "").lower()
+    if not level:
+        level = str(effort or "").lower()
+    thinking_info = _apply_thinking(payload, provider, model, level)
 
+    reported_model = ""
+    serving_provider = ""
     steps: List[str] = []
     total_tokens = 0
     final_text = ""
@@ -715,6 +768,10 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
             else:
                 parsed = _parse_openai_response(data)
         total_tokens += int(parsed.get("tokens") or 0)
+        if parsed.get("model"):
+            reported_model = str(parsed.get("model"))
+        if parsed.get("provider"):
+            serving_provider = str(parsed.get("provider"))
         if use_stream and parsed.get("content"):
             streamed_all.append(str(parsed["content"]))
         clean, thought = extract_reasoning(parsed.get("content") or "", parsed.get("reasoning") or "")
@@ -771,6 +828,9 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
         "multimodal": bool(vision.get("images")),
         "model": model,
         "provider": provider,
+        "reported_model": reported_model,
+        "serving_provider": serving_provider,
+        "thinking": thinking_info,
         "partial": partial_response,
     }
 
@@ -1027,18 +1087,114 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
     }
 
 
-def _fallback_chain_for(route: Dict[str, Any], cfg: Dict[str, Any],
-                        profile: Dict[str, Any]) -> List[Dict[str, Any]]:
-    if not cfg.get("auto_fallback", True):
-        return []
+PROBE_PROMPT = ('Balas hanya satu baris JSON tanpa penjelasan: '
+                '{"n": <hasil dari 17 + 25>}')
+
+
+def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
+                     conversation_id: str = "") -> List[Dict[str, Any]]:
+    """Kumpulan model gratis lintas provider untuk mode Auto gratis.
+
+    Model berbayar, belum terbukti gratis, pernah ditagih akun ini, atau
+    bertanda perlu dicurigai tidak pernah masuk. Yang gratis terbukti didahulukan.
+    """
     catalog = _tiered_catalog(cfg)
-    selected = tr.select_best_route(profile, catalog, ut.summary())
-    chain = []
-    for item in selected.get("fallback_chain") or []:
-        if item.get("provider") == route.get("provider") and item.get("model") == route.get("model"):
+    rows = catalog.get("providers") or []
+    if isinstance(rows, dict):
+        rows = [dict(v, id=k) for k, v in rows.items()]
+    task_type = profile.get("task_type") or "fast_chat"
+    wanted = "strong" if model_policy.task_kind(task_type) == "heavy" else "fast"
+    pool: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
             continue
-        chain.append(item)
-    return chain
+        pid = str(row.get("id") or "").lower()
+        if not pid or not row.get("configured"):
+            continue
+        for item in row.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("id") or "")
+            if not mid or not model_ledger.auto_eligible(pid, mid, item):
+                continue
+            tier = item.get("tier") or model_policy.tier_for_model(mid)
+            if not tier:
+                continue
+            row_state = model_ledger.status(pid, mid)
+            pool.append({
+                "provider": pid,
+                "provider_label": row.get("label") or pid,
+                "model": mid,
+                "model_label": item.get("label") or mid,
+                "tier": tier,
+                "kind": row.get("kind") or "direct",
+                "proven": bool(row_state["proven_free"]),
+                "task_type": task_type,
+            })
+    pool.sort(key=lambda c: (0 if c.get("proven") else 1,
+                             0 if c.get("tier") == wanted else 1,
+                             0 if qg.is_available(c.get("provider") or "") else 1,
+                             str(c.get("model"))))
+    return qg.prepare_candidates(pool, task_type, conversation_id)
+
+
+def _thinking_for(auto_free: bool, prefs: Dict[str, Any], task_type: str,
+                  provider: str, model: str) -> Tuple[str, bool]:
+    """Tingkat pemikiran efektif; model tanpa dukungan tidak diberi parameter."""
+    if model_policy.thinking_support(provider, model).get("style") == "none":
+        return "", False
+    order = model_policy.thinking_policy()["order"]
+    if auto_free:
+        level, auto = model_policy.thinking_level_for_task(task_type), True
+    else:
+        choice = str(prefs.get("thinking") or "auto").lower()
+        if choice == "auto":
+            level, auto = model_policy.thinking_level_for_task(task_type), True
+        else:
+            level, auto = choice, False
+    if level not in order:
+        level = order[0]
+    # Tugas mekanis tidak pernah memakai pemikiran tinggi.
+    if model_policy.task_kind(task_type) == "light" and order.index(level) > 1:
+        level = "low"
+    return level, auto
+
+
+def _capability_probe(provider: str, model: str, cfg: Dict[str, Any]) -> str:
+    """Uji kemampuan ringan SATU kali saat model pertama kali dipakai.
+
+    Gagal -> model ditandai perlu dicurigai dan turun dari Auto, tetapi masih
+    bisa dipilih manual. Hanya model yang benar-benar akan dipakai diuji.
+    """
+    if os.environ.get("CONTENTSTUDIO_DISABLE_PROBE"):
+        return ""
+    if provider in pc.CLI_PROVIDERS or not provider:
+        return ""
+    if model_ledger.status(provider, model)["checked"]:
+        return ""
+
+    def invoke(cand: Dict[str, Any]) -> Dict[str, Any]:
+        handoff = {"system": "Jawab tepat tanpa penjelasan tambahan.", "messages": [],
+                   "max_tokens": 64}
+        return direct_chat(provider, model, handoff, PROBE_PROMPT, [], "off",
+                           max_tokens=64, tools=False, thinking="off", cfg=cfg, timeout=45)
+
+    candidate = {"provider": provider, "model": model, "provider_label": provider,
+                 "model_label": model, "kind": "direct", "task_type": "fast_chat"}
+    try:
+        outcome = qg.run([candidate], invoke, task_type="fast_chat", manual=True,
+                         conversation_id="", max_calls_limit=1)
+        result = outcome.get("result") or {}
+    except Exception as exc:  # noqa: BLE001 - uji ringan tidak boleh menggagalkan permintaan
+        model_ledger.mark_suspect(provider, model, str(exc)[:160])
+        return "Model ditandai perlu dicurigai (uji kemampuan ringan gagal)."
+    text = str(result.get("content") or "")
+    reported = str(result.get("reported_model") or "")
+    if "42" in text and "{" in text:
+        model_ledger.mark_checked(provider, model, reported)
+        return ""
+    model_ledger.mark_suspect(provider, model, "jawaban uji ringan tidak sesuai")
+    return "Model ditandai perlu dicurigai (uji kemampuan ringan tidak sesuai)."
 
 
 def _outcome_notice(switched_from: str, used_provider: str, waited: float) -> str:
@@ -1068,6 +1224,7 @@ def run_agent_turn(
     on_delta: Optional[Callable[[str], None]] = None,
     event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     timeout: float = 180.0,
+    force_manual: bool = False,
 ) -> Dict[str, Any]:
     """Eksekusi satu giliran agen lewat hub: route → handoff → fallback → record.
 
@@ -1080,24 +1237,66 @@ def run_agent_turn(
     started = time.time()
     _sync_working_memory(workspace, session_id)
 
-    route = _resolve_route(provider, model, effort, user_prompt, attachments, workspace, cfg)
-    if not route.get("configured", True) and not cfg.get("auto_fallback", True):
-        raise HubError(0, f"Provider {route.get('provider')} belum dikonfigurasi", route.get("provider", ""))
-
-    profile = route.get("profile") or tr.classify_task(user_prompt, attachments)
-    chain = _fallback_chain_for(route, cfg, profile)
-    candidates = [{"provider": route.get("provider"), "model": route.get("model"),
-                   "kind": route.get("kind", "direct")}] + [
-        {**c, "kind": c.get("kind", "direct")} for c in chain if isinstance(c, dict)
-    ]
-    candidates = qg.prepare_candidates(candidates, profile.get("task_type") or "fast_chat",
-                                       session_id or workspace or "")
-
+    prefs = project_prefs.options(workspace)
+    auto_free = bool(prefs.get("auto_free", True)) and not force_manual
     manual = (provider or "auto").lower() != "auto"
-    # Sakelar "Pindah otomatis saat gagal" (default aktif). Pilihan manual tidak
-    # pernah pindah provider walau sakelar aktif.
-    auto_switch = bool(cfg.get("auto_switch_on_failure", cfg.get("auto_fallback", True)))
-    allow_fallback = bool(auto_switch and not manual)
+    if auto_free:
+        # Satu sakelar Auto gratis: daftar model disembunyikan, Auto yang memilih.
+        manual = False
+
+    profile = tr.classify_task(user_prompt, attachments,
+                               {"active_project": workspace, "aspect_ratio": cfg.get("active_model")})
+    if auto_free:
+        candidates = _free_candidates(cfg, profile, session_id or workspace or "")
+        if candidates:
+            head = candidates[0]
+            route = {"provider": head["provider"], "model": head["model"],
+                     "kind": head.get("kind", "direct"), "configured": True,
+                     "task_type": profile.get("task_type"), "label": profile.get("label"),
+                     "profile": profile}
+            _emit_think(
+                f"Auto gratis memilih {head['provider']}/{head['model']} "
+                f"({'gratis terbukti' if head.get('proven') else 'gratis dari daftar resmi'})."
+            )
+        else:
+            route = {"provider": "", "model": "", "kind": "direct", "configured": False,
+                     "task_type": profile.get("task_type"), "label": profile.get("label"),
+                     "profile": profile}
+    else:
+        route = _resolve_route(provider, model, effort, user_prompt, attachments, workspace, cfg)
+        if not route.get("configured", True):
+            raise HubError(0, f"Provider {route.get('provider')} belum dikonfigurasi",
+                           route.get("provider", ""))
+        # Mode manual: tidak pernah pindah model/provider sendiri.
+        candidates = qg.prepare_candidates(
+            [{"provider": route.get("provider"), "model": route.get("model"),
+              "kind": route.get("kind", "direct")}],
+            profile.get("task_type") or "fast_chat", "")
+
+    task_type = profile.get("task_type") or "fast_chat"
+    for cand in candidates:
+        level, auto_level = _thinking_for(auto_free, prefs, task_type,
+                                          str(cand.get("provider") or ""),
+                                          str(cand.get("model") or ""))
+        cand["thinking"] = level
+        cand["thinking_auto"] = auto_level
+
+    probe_notice = ""
+    if candidates:
+        probe_notice = _capability_probe(str(candidates[0]["provider"]),
+                                         str(candidates[0]["model"]), cfg)
+        if probe_notice:
+            _emit_think(probe_notice)
+            if auto_free:
+                candidates = _free_candidates(cfg, profile, session_id or workspace or "")
+                for cand in candidates:
+                    level, auto_level = _thinking_for(auto_free, prefs, task_type,
+                                                      str(cand.get("provider") or ""),
+                                                      str(cand.get("model") or ""))
+                    cand["thinking"] = level
+                    cand["thinking_auto"] = auto_level
+
+    allow_fallback = not manual
 
     def _invoke(cand: Dict[str, Any]) -> Dict[str, Any]:
         pid = str(cand.get("provider") or "")
@@ -1106,25 +1305,76 @@ def run_agent_turn(
             session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
         )
         if pid in pc.CLI_PROVIDERS:
-            return run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt, effort,
+            return run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt,
+                                 str(cand.get("thinking") or effort),
                                  timeout=max(30, int(timeout)))
         compacted = _compact_handoff(handoff, profile.get("task_type") or "fast_chat")
+        level = str(cand.get("thinking") or "")
+        budget = model_policy.thinking_token_budget(level) if level else 0
+        tokens_cap = int(compacted.get("max_tokens") or 4096) + int(budget)
+        factor = model_policy.thinking_latency_factor(level) if level else 1.0
+        call_timeout = min(float(timeout) * float(factor), float(timeout) * 2.0)
         return direct_chat(pid, mid, compacted, user_prompt, attachments, effort,
-                           max_tokens=compacted.get("max_tokens") or 4096,
-                           on_delta=on_delta, cfg=cfg, timeout=timeout)
+                           max_tokens=tokens_cap, on_delta=on_delta, cfg=cfg,
+                           timeout=call_timeout, thinking=level)
 
     from engine import request_queue as rq
+
+    if not candidates:
+        wait_seconds = int(model_policy.queue_policy()["poll_seconds"])
+        item = rq.enqueue(user_prompt, workspace=workspace, session_id=session_id or "",
+                          task_type=task_type, provider="", model="",
+                          wait_seconds=wait_seconds, attachments=attachments)
+        message = ("Semua model gratis sedang tidak tersedia; permintaan menunggu "
+                   "otomatis. Matikan Auto bila ingin memilih model manual.")
+        meta = {"mode": "auto", "taskType": task_type, "provider": "", "model": "",
+                "queued": True, "notice": message, "autoFree": True,
+                "action": "disable_auto", "actionLabel": "Matikan Auto untuk memilih manual"}
+        _emit_meta(meta)
+        if event_callback:
+            try:
+                event_callback({"type": "meta", **meta})
+            except Exception:
+                pass
+        return {"status": "queued", "queued": True, "reply": message, "provider": "",
+                "model": "", "task_type": task_type, "queue": (item or {}).get("id") or "",
+                "meta": meta, "steps": []}
 
     backup_model = False
     try:
         outcome = qg.run(
             candidates, _invoke,
-            task_type=profile.get("task_type") or "fast_chat",
+            task_type=task_type,
             manual=manual,
             allow_fallback=allow_fallback,
             conversation_id=session_id or workspace or "",
+            require_free=auto_free,
+            max_calls_limit=2 if auto_free else 1,
         )
     except qg.GovernorError as exc:
+        if auto_free and (int(exc.status) in (0, 408, 409, 429) or int(exc.status) >= 500):
+            # Auto gratis sudah memakai satu pindah yang diizinkan: sisanya ANTRE,
+            # bukan galat, dan tanpa model berbayar sebagai cadangan.
+            wait_seconds = int(exc.retry_after or model_policy.queue_policy()["poll_seconds"])
+            item = rq.enqueue(user_prompt, workspace=workspace, session_id=session_id or "",
+                              task_type=task_type, provider=exc.provider or "",
+                              model=route.get("model") or "", wait_seconds=wait_seconds,
+                              attachments=attachments)
+            message = (f"Semua model gratis sedang sibuk ({exc}). Permintaan menunggu "
+                       "otomatis; matikan Auto bila ingin memilih model manual.")
+            meta = {"mode": "auto", "taskType": task_type, "provider": "", "model": "",
+                    "queued": True, "notice": message, "autoFree": True,
+                    "action": "disable_auto",
+                    "actionLabel": "Matikan Auto untuk memilih manual"}
+            _emit_meta(meta)
+            if event_callback:
+                try:
+                    event_callback({"type": "meta", **meta})
+                except Exception:
+                    pass
+            return {"status": "queued", "queued": True, "reply": message, "provider": "",
+                    "model": "", "task_type": task_type,
+                    "queue": (item or {}).get("id") or "", "meta": meta, "steps": []}
         ut.record_usage(exc.provider or route.get("provider", ""), route.get("model", ""),
                         requests=1, error=True)
         raise HubError(exc.status, str(exc), exc.provider or route.get("provider", ""),
@@ -1136,12 +1386,20 @@ def run_agent_turn(
         # tunggu melewati ambang, ditandai "Model cadangan".
         if (not manual and model_policy.task_kind(profile.get("task_type")) == "heavy"
                 and int(exc.wait_seconds or 0) >= int(policy["degrade_after_seconds"])):
-            fast_candidates = qg.shortlist(cfg, None, None, profile, "fast_chat")
+            fast_candidates = _free_candidates(
+                cfg, {**profile, "task_type": "fast_chat"}, session_id or workspace or "")
             if fast_candidates:
+                for cand in fast_candidates:
+                    level, auto_level = _thinking_for(True, prefs, "fast_chat",
+                                                      str(cand.get("provider") or ""),
+                                                      str(cand.get("model") or ""))
+                    cand["thinking"] = level
+                    cand["thinking_auto"] = auto_level
                 try:
                     outcome = qg.run(fast_candidates, _invoke, task_type="fast_chat",
                                      manual=False, allow_fallback=allow_fallback,
-                                     conversation_id=session_id or workspace or "")
+                                     conversation_id=session_id or workspace or "",
+                                     require_free=auto_free, max_calls_limit=2)
                     backup_model = True
                 except Exception:
                     outcome = None
@@ -1154,9 +1412,9 @@ def run_agent_turn(
                 attachments=attachments,
             )
             message = str((item or {}).get("message") or exc)
-            meta = {"mode": "auto" if (provider or "auto").lower() == "auto" else "manual",
+            meta = {"mode": "auto" if auto_free else "manual",
                     "taskType": profile.get("task_type"), "provider": "", "model": "",
-                    "queued": True, "notice": message}
+                    "queued": True, "notice": message, "autoFree": auto_free}
             _emit_meta(meta)
             if event_callback:
                 try:
@@ -1195,6 +1453,19 @@ def run_agent_turn(
         md.mark_ready(used_provider, used_model)
     except Exception:
         pass
+    # Gratis terbukti: satu pemakaian nyata berhasil pada model gratis.
+    try:
+        if model_ledger.classify(used_provider, used_model, {}) == model_ledger.FREE:
+            model_ledger.mark_proven_free(used_provider, used_model)
+    except Exception:
+        pass
+
+    reported_model = str(result.get("reported_model") or "")
+    serving_provider = str(result.get("serving_provider") or "")
+    model_mismatch = bool(reported_model and used_model and reported_model != used_model)
+    if model_mismatch:
+        _emit_think(f"Perhatian: provider melaporkan model {reported_model}, "
+                    f"bukan {used_model} yang diminta.")
 
     visual_summaries: Dict[str, str] = {}
     if attachments and result.get("multimodal"):
@@ -1221,8 +1492,19 @@ def run_agent_turn(
         "waitedSeconds": outcome.get("waited_seconds") or 0,
         "partial": bool(result.get("partial")),
         "backupModel": backup_model,
-        "notice": ("Model cadangan: " if backup_model else "") + _outcome_notice(
-            switched_from, used_provider, outcome.get("waited_seconds") or 0),
+        "autoFree": auto_free,
+        "thinking": str(outcome.get("thinking") or ""),
+        "thinkingDowngraded": bool(outcome.get("thinking_downgraded")),
+        "reportedModel": reported_model,
+        "servingProvider": serving_provider,
+        "modelMismatch": model_mismatch,
+        "probeNotice": probe_notice,
+        "notice": "; ".join(filter(None, [
+            _outcome_notice(switched_from, used_provider,
+                            outcome.get("waited_seconds") or 0),
+            (f"Model dilaporkan {reported_model}" if model_mismatch else ""),
+            probe_notice,
+        ])),
         "upgradeAction": "Tingkatkan dengan model besar" if backup_model else "",
     }
     _emit_meta(meta)
@@ -1237,6 +1519,8 @@ def run_agent_turn(
         "reply": reply or "Permintaan telah diproses.",
         "provider": used_provider,
         "model": used_model,
+        "reported_model": reported_model,
+        "serving_provider": serving_provider,
         "backup_model": backup_model,
         "task_type": profile.get("task_type"),
         "meta": meta,

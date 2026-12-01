@@ -233,6 +233,105 @@ def queue_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
     return out
 
 
+def free_access(provider: str, policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Aturan gratis per provider (sumber resmi ada di free_access_sources)."""
+    data = _section("free_access", policy)
+    row = data.get(str(provider or "").lower())
+    if not isinstance(row, dict):
+        return {"rule": "never_free", "auto_allow": [], "pricing_known": False}
+    return {
+        "rule": str(row.get("rule") or "allow_list"),
+        "free_suffix": str(row.get("free_suffix") or ":free"),
+        "pricing_known": bool(row.get("pricing_known", False)),
+        "allow_proven_by_usage": bool(row.get("allow_proven_by_usage", False)),
+        "auto_allow": [str(p) for p in (row.get("auto_allow") or [])],
+    }
+
+
+def thinking_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    data = _section("thinking", policy)
+    order = [str(x) for x in (data.get("order") or ["off", "low", "medium", "high"])]
+    levels = data.get("levels") if isinstance(data.get("levels"), dict) else {}
+    providers = data.get("providers") if isinstance(data.get("providers"), dict) else {}
+    try:
+        threshold = float(data.get("quota_downgrade_below_percent") or 0)
+    except (TypeError, ValueError):
+        threshold = 0.0
+    return {
+        "order": order,
+        "task_levels": {str(k): str(v) for k, v in (data.get("task_levels") or {}).items()},
+        "levels": levels,
+        "providers": providers,
+        "quota_downgrade_below_percent": threshold,
+    }
+
+
+def thinking_level_for_task(task_type: str, policy: Optional[Dict[str, Any]] = None) -> str:
+    data = thinking_policy(policy)
+    return data["task_levels"].get(str(task_type or ""), data["order"][0])
+
+
+def thinking_support(provider: str, model: str,
+                     policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Gaya parameter pemikiran yang boleh dikirim untuk provider+model ini."""
+    data = thinking_policy(policy)
+    row = data["providers"].get(str(provider or "").lower())
+    if not isinstance(row, dict):
+        return {"style": "none", "source": ""}
+    patterns = [str(p) for p in (row.get("models") or [])]
+    mid = str(model or "").lower()
+    matched = any(_glob_match(p, mid) for p in patterns)
+    if not matched:
+        return {"style": "none", "source": str(row.get("source") or "")}
+    return {"style": str(row.get("style") or "none"), "source": str(row.get("source") or "")}
+
+
+def downgrade_level(level: str, policy: Optional[Dict[str, Any]] = None) -> str:
+    order = thinking_policy(policy)["order"]
+    try:
+        idx = order.index(str(level))
+    except ValueError:
+        return order[0]
+    return order[max(0, idx - 1)]
+
+
+def thinking_token_budget(level: str, policy: Optional[Dict[str, Any]] = None) -> int:
+    levels = thinking_policy(policy)["levels"]
+    row = levels.get(str(level)) or {}
+    try:
+        return int(row.get("token_budget") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def thinking_latency_factor(level: str, policy: Optional[Dict[str, Any]] = None) -> float:
+    levels = thinking_policy(policy)["levels"]
+    row = levels.get(str(level)) or {}
+    try:
+        return float(row.get("latency_factor") or 1.0)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _glob_match(pattern: str, value: str) -> bool:
+    """Pencocokan sederhana: '*' hanya di akhir/awal pola."""
+    pattern = str(pattern or "").lower()
+    value = str(value or "").lower()
+    if not pattern:
+        return False
+    if pattern == "*":
+        return True
+    if pattern.endswith("*"):
+        return value.startswith(pattern[:-1])
+    if pattern.startswith("*"):
+        return value.endswith(pattern[1:])
+    return pattern == value
+
+
+def matches_any(patterns: List[str], value: str) -> bool:
+    return any(_glob_match(p, value) for p in patterns or [])
+
+
 def discovery_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     data = _section("model_discovery", policy)
     out: Dict[str, Any] = {

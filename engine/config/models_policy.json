@@ -95,6 +95,102 @@
     "degrade_after_seconds": 60,
     "max_wait_seconds": 21600
   },
+  "free_access": {
+    "openrouter": {
+      "rule": "id_suffix_or_zero_price",
+      "free_suffix": ":free",
+      "pricing_known": true,
+      "auto_allow": []
+    },
+    "groq": {
+      "rule": "allow_list",
+      "pricing_known": true,
+      "auto_allow": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b"
+      ]
+    },
+    "gemini": {
+      "rule": "allow_list",
+      "pricing_known": true,
+      "auto_allow": [
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ]
+    },
+    "nvidia": {
+      "rule": "allow_list",
+      "pricing_known": false,
+      "allow_proven_by_usage": true,
+      "auto_allow": []
+    },
+    "antigravity": {
+      "rule": "allow_list",
+      "pricing_known": true,
+      "auto_allow": ["default"]
+    },
+    "custom": {
+      "rule": "never_free",
+      "pricing_known": false,
+      "auto_allow": []
+    }
+  },
+  "free_access_sources": {
+    "groq": "https://console.groq.com/docs/rate-limits (free plan: openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b)",
+    "gemini": "https://ai.google.dev/gemini-api/docs/pricing (Free Tier: gemini-3.8-flash, 3.7/3.6-flash, 3.5-flash, 3.5/3.1-flash-lite)",
+    "openrouter": "https://openrouter.ai/docs/guides/routing/model-variants/free (ID berakhiran :free; pricing prompt & completion 0)",
+    "nvidia": "https://build.nvidia.com (NIM tidak memuat harga di /models; model hanya menjadi gratis terbukti setelah pemakaian nyata berhasil)",
+    "antigravity": "CLI bawaan lokal, tanpa penagihan per token"
+  },
+  "thinking": {
+    "order": ["off", "low", "medium", "high"],
+    "task_levels": {
+      "fast_chat": "off",
+      "pipeline_execution": "low",
+      "multimodal_visual": "low",
+      "deep_creative": "medium",
+      "complex_agent": "high"
+    },
+    "quota_downgrade_below_percent": 20,
+    "levels": {
+      "off": {"token_budget": 0, "latency_factor": 1.0},
+      "low": {"token_budget": 1024, "latency_factor": 1.2},
+      "medium": {"token_budget": 4096, "latency_factor": 1.6},
+      "high": {"token_budget": 8192, "latency_factor": 2.2}
+    },
+    "providers": {
+      "gemini": {
+        "models": ["gemini-3.*", "gemini-2.5-*"],
+        "style": "gemini_thinking",
+        "source": "https://ai.google.dev/gemini-api/docs/thinking (Gemini 3 memakai thinkingLevel; Gemini 2.5 memakai thinkingBudget)"
+      },
+      "groq": {
+        "models": ["openai/gpt-oss-*", "qwen/qwen3*", "minimaxai/*", "meta-models/*"],
+        "style": "openai_reasoning_effort",
+        "source": "https://console.groq.com/docs/reasoning (gpt-oss: low/medium/high; qwen3.8: none/low/medium/high; nilai di luar dukungan ditolak 400)"
+      },
+      "openrouter": {
+        "models": ["*"],
+        "style": "openrouter_reasoning",
+        "source": "https://openrouter.ai/docs/guides/routing/provider-selection#reasoning (reasoning.effort untuk model yang mendukung)"
+      },
+      "nvidia": {
+        "models": [],
+        "style": "none",
+        "source": "Tidak dikirim: parameter pemikiran NIM tidak terdokumentasi seragam per model"
+      },
+      "antigravity": {
+        "models": ["default"],
+        "style": "cli_effort",
+        "source": "Argumen --effort milik CLI bawaan"
+      }
+    }
+  },
   "model_discovery": {
     "cache_hours": 24,
     "timeout_seconds": 15,

@@ -35,6 +35,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from engine import model_ledger
 from engine import model_policy
 from engine import usage_tracker as ut
 from engine.runtime import get_root_dir
@@ -461,13 +462,16 @@ def _remember_sticky(conversation_id: str, provider: str, model: str) -> None:
 # ── Kebijakan gagal ──────────────────────────────────────────────────────────
 
 def _record_history(provider: str, model: str, task_type: str, tokens: int,
-                    status: str, latency_ms: int, reason: str, calls: int) -> None:
+                    status: str, latency_ms: int, reason: str, calls: int,
+                    reported_model: str = "", serving_provider: str = "") -> None:
     """Catat metadata panggilan; tidak pernah menyimpan kunci atau header."""
     try:
         from engine import call_history
         call_history.record(provider=provider, model=model, task_type=task_type,
                             tokens=tokens, status=status, latency_ms=latency_ms,
-                            reason=reason, calls=calls)
+                            reason=reason, calls=calls,
+                            reported_model=reported_model,
+                            serving_provider=serving_provider)
     except Exception:
         return
 
@@ -496,15 +500,41 @@ def classify(exc: Exception) -> Dict[str, Any]:
     return {"action": "fail", "status": status, "reason": text[:200]}
 
 
+BILLING_HINTS = ("billing", "limit 0", "credit", "insufficient", "payment",
+                 "not available in your", "quota 0", "free tier")
+
+
+def _billing_failure(exc: Exception) -> bool:
+    """402/403 atau pesan tagihan: model tidak gratis untuk akun ini."""
+    status = int(getattr(exc, "status", 0) or 0)
+    message = str(exc or "").lower()
+    if status == 402:
+        return True
+    if status == 403 and any(hint in message for hint in ("billing", "limit 0", "credit", "payment")):
+        return True
+    return any(hint in message for hint in BILLING_HINTS) and status in (0, 402, 403, 429)
+
+
 def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dict[str, Any]],
         *, task_type: str = "fast_chat", manual: bool = False, allow_fallback: bool = True,
-        conversation_id: str = "", deadline_seconds: Optional[float] = None) -> Dict[str, Any]:
-    """Jalankan satu permintaan lewat gerbang; kembalikan hasil + jejak keputusan."""
+        conversation_id: str = "", deadline_seconds: Optional[float] = None,
+        require_free: bool = False, max_calls_limit: Optional[int] = None) -> Dict[str, Any]:
+    """Jalankan satu permintaan lewat gerbang; kembalikan hasil + jejak keputusan.
+
+    `require_free` dipakai mode Auto gratis: kandidat berbayar/belum terbukti
+    dilewati, pindah dibatasi SATU kali, dan kuota menipis menurunkan satu
+    tingkat pemikiran sebelum mempertimbangkan pindah provider.
+    """
     if not candidates:
         raise GovernorBusy("Belum ada agen siap; permintaan bisa menunggu otomatis.",
                            wait_seconds=model_policy.queue_policy()["poll_seconds"])
     deadline = time.time() + float(deadline_seconds or model_policy.deadline_seconds())
     max_calls = model_policy.max_calls_per_request() or 1
+    if max_calls_limit:
+        max_calls = min(max_calls, max(1, int(max_calls_limit)))
+    if require_free:
+        # Auto gratis: satu panggilan awal + satu pindah, lalu antrean.
+        max_calls = min(max_calls, 2)
     if manual or not allow_fallback:
         candidates = candidates[:1]
 
@@ -538,6 +568,18 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
             retry_after_wait = True
 
         provider = str(candidate.get("provider") or "")
+        if require_free and not model_ledger.auto_eligible(provider, str(candidate.get("model") or "")):
+            # Berbayar, ditagih akun, atau perlu dicurigai: tidak pernah dipanggil Auto.
+            failed_providers.append(provider)
+            continue
+        if require_free and candidate.get("thinking"):
+            candidate = dict(candidate)
+            usage_rows = (ut.summary().get("providers") or {})
+            used_percent = float((usage_rows.get(provider) or {}).get("percent") or 0.0)
+            threshold = model_policy.thinking_policy()["quota_downgrade_below_percent"]
+            if threshold and used_percent >= (100.0 - threshold):
+                candidate["thinking"] = model_policy.downgrade_level(candidate["thinking"])
+                candidate["thinking_downgraded"] = True
         if cooldown_remaining(provider, state) > 0 and not manual:
             failed_providers.append(provider)
             continue
@@ -573,6 +615,24 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                         "Tidak ada koneksi ke provider; permintaan ditunda.",
                         wait_seconds=model_policy.queue_policy()["poll_seconds"], provider=provider,
                     ) from exc
+                if _billing_failure(exc):
+                    # Bukan kegagalan provider: tandai persisten, keluarkan dari Auto,
+                    # dan hitung sebagai satu-satunya pindah yang diizinkan.
+                    model_ledger.mark_paid_for_account(provider, str(candidate.get("model") or ""),
+                                                       str(decision["reason"])[:160])
+                    save_state(state)
+                    _record_history(provider, str(candidate.get("model") or ""), task_type,
+                                    0, "billing", int(latency_ms),
+                                    "tidak gratis untuk akun ini", calls)
+                    failed_providers.append(provider)
+                    switched_from = switched_from or provider
+                    if manual or not allow_fallback:
+                        raise GovernorError(
+                            decision["status"] or 402,
+                            f"Model {candidate.get('model')} tidak gratis untuk akun ini: {decision['reason']}",
+                            provider=provider,
+                        ) from exc
+                    continue
                 if decision["action"] == "fail":
                     save_state(state)
                     raise GovernorError(
@@ -601,6 +661,19 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
             state = load_state()
             _note_success(state, provider, latency_ms)
             save_state(state)
+            reported_model = str(result.get("reported_model") or "")
+            serving_provider = str(result.get("serving_provider") or "")
+            mismatch = bool(reported_model and candidate.get("model")
+                            and reported_model != candidate.get("model"))
+            reasons: List[str] = []
+            if switched_from:
+                reasons.append(f"pindah dari {switched_from}")
+            if waited_total:
+                reasons.append(f"menunggu {round(waited_total, 1)} dtk")
+            if mismatch:
+                reasons.append(f"model dilaporkan {reported_model}")
+            if candidate.get("thinking_downgraded"):
+                reasons.append(f"pemikiran turun ke {candidate.get('thinking')}")
             _record_history(
                 provider,
                 str(result.get("model") or candidate.get("model") or ""),
@@ -608,9 +681,10 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                 int(result.get("tokens") or 0),
                 "ok",
                 int(latency_ms),
-                (f"pindah dari {switched_from}" if switched_from else
-                 (f"menunggu {round(waited_total, 1)} dtk" if waited_total else "")),
+                "; ".join(reasons),
                 calls,
+                reported_model=reported_model,
+                serving_provider=serving_provider,
             )
             _remember_sticky(conversation_id, provider, str(candidate.get("model") or ""))
             outcome = {
@@ -622,6 +696,8 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                 "calls": calls,
                 "waited_seconds": round(waited_total, 2),
                 "latency_ms": int(latency_ms),
+                "thinking": candidate.get("thinking") or "",
+                "thinking_downgraded": bool(candidate.get("thinking_downgraded")),
                 "result": result,
             }
             return outcome

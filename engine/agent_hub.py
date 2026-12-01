@@ -24,6 +24,7 @@ if _ROOT_DIR not in sys.path:
 import json
 import re
 
+from engine import model_ledger
 from engine import model_policy
 
 # Urutan tampil di sheet [Agent · Model]. Hanya provider resmi; label diambil
@@ -101,12 +102,20 @@ def build_agents(catalog, usage=None):
             mid = str(m.get("id") or "").strip()
             if not mid:
                 continue
+            ledger = model_ledger.describe(pid, mid, m)
             models.append({
                 "id": mid,
                 "label": str(m.get("label") or mid),
                 "capabilities": m.get("capabilities") or {},
                 # Tier dari pola kebijakan; Auto hanya memilih model bertier.
                 "tier": m.get("tier") or model_policy.tier_for_model(mid),
+                # Kejujuran label: gratis / berbayar / belum terbukti gratis.
+                "free": ledger["freeClass"],
+                "freeLabel": ledger["freeLabel"],
+                "provenFree": ledger["provenFree"],
+                "suspect": ledger["suspect"],
+                "paidForAccount": ledger["paidForAccount"],
+                "thinking": model_policy.thinking_support(pid, mid)["style"] != "none",
             })
         configured = bool(provider.get("configured"))
         kind = str(provider.get("kind") or "")
@@ -133,6 +142,29 @@ def build_agents(catalog, usage=None):
             "official": True,
         })
     return agents
+
+
+def free_summary(agents):
+    """Jumlah model gratis siap per tier + peringatan bila kurang dari 2."""
+    per_tier = {}
+    for agent in agents or []:
+        for model in agent.get("models") or []:
+            if model.get("free") != "free" or model.get("suspect") or model.get("paidForAccount"):
+                continue
+            tier = str(model.get("tier") or "")
+            if not tier:
+                continue
+            per_tier[tier] = per_tier.get(tier, 0) + 1
+    warnings = [
+        f"Hanya {count} alternatif gratis untuk tier {tier}; tambahkan kunci provider lain."
+        for tier, count in sorted(per_tier.items()) if count < 2
+    ]
+    return {
+        "perTier": per_tier,
+        "ready": sum(per_tier.values()),
+        "warnings": warnings,
+        "enough": bool(per_tier) and not warnings,
+    }
 
 
 def auto_mode():
@@ -423,7 +455,8 @@ def _refresh_stale_caches() -> None:
         return
 
 
-def catalog_payload():
+def catalog_payload(selection=None):
+    from engine import project_prefs
     from engine import provider_config as pc
     from engine import usage_tracker as ut
 
@@ -437,10 +470,19 @@ def catalog_payload():
     except Exception:
         usage = {"providers": {}}
     agents = build_agents(catalog, usage)
+    prefs = project_prefs.normalize(selection)
+    summary = free_summary(agents)
+    summary["current"] = {"agent": prefs["agent"], "model": prefs["model"]}
+    summary["autoFree"] = prefs["auto_free"]
+    summary["thinking"] = prefs["thinking"]
     return {
         "status": "ok",
         "auto": auto_mode(),
         "agents": agents,
+        "autoFree": prefs["auto_free"],
+        "thinkingChoices": ["auto"] + list(model_policy.thinking_policy()["order"]),
+        "paidConfirmed": prefs["paid_confirmed"],
+        "freeSummary": summary,
         "routing": {"strong_tasks": list(STRONG_TASKS), "cheap_tasks": list(CHEAP_TASKS)},
         "last_sync": (usage or {}).get("last_sync") or "",
     }
@@ -470,6 +512,7 @@ def test_model(provider, model=""):
             provider=provider,
             model=model or None,
             mode="fast",
+            force_manual=True,
         )
         latency = int((time.time() - started) * 1000)
         return {
@@ -496,7 +539,16 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     if argv and argv[0] == "agents":
-        print(json.dumps(catalog_payload(), ensure_ascii=False))
+        selection = None
+        for i, arg in enumerate(argv):
+            if arg == "--workspace" and i + 1 < len(argv):
+                try:
+                    from engine import project_prefs
+
+                    selection = project_prefs.options(argv[i + 1])
+                except Exception:
+                    selection = None
+        print(json.dumps(catalog_payload(selection), ensure_ascii=False))
         return 0
     if argv and argv[0] == "test-model":
         provider = ""

@@ -228,9 +228,16 @@ class GovernorTest(unittest.TestCase):
                    task_type="fast_chat", allow_fallback=False)
         self.assertEqual(len(calls), 1)
 
-    def test_auto_switch_setting_default_is_on(self):
+    def test_old_dual_switches_are_gone(self):
+        # Dua sakelar lama diganti satu sakelar per proyek: "Auto gratis".
+        from engine import project_prefs
         from engine import provider_config as pc
-        self.assertTrue(pc.default_config()["auto_switch_on_failure"])
+
+        cfg = pc.default_config()
+        self.assertNotIn("auto_switch_on_failure", cfg)
+        self.assertNotIn("auto_fallback", cfg)
+        self.assertTrue(project_prefs.options("")["auto_free"])
+        self.assertEqual(project_prefs.options("")["thinking"], "auto")
 
     # ── satu pintu ───────────────────────────────────────────────────────
 

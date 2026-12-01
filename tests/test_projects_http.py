@@ -238,7 +238,10 @@ class ProjectsHttpTest(unittest.TestCase):
         project_dir = os.path.join(self.studio, "workspaces", project_id)
         with open(os.path.join(project_dir, "project.json"), encoding="utf-8") as handle:
             data = json.load(handle)
-        self.assertEqual(data["agent_selection"], {"agent": "gemini", "model": "model-atomik"})
+        self.assertEqual(data["agent_selection"], {
+            "agent": "gemini", "model": "model-atomik", "auto_free": True,
+            "thinking": "auto", "paid_confirmed": [],
+        })
         # Field lain tetap utuh: satu jalur baca-ubah-tulis, bukan timpa total.
         self.assertEqual(data["niche"], "atomik")
         self.assertEqual(data["rules"], "Selalu pakai hook 3 detik")

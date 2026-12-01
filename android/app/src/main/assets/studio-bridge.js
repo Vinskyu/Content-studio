@@ -1246,6 +1246,19 @@ function writeProjectJsonAtomic(wsPath, projectData) {
  * Satu-satunya jalur tulis pilihan agen per proyek (endpoint
  * /api/projects/:id/agent). Baca-ubah-tulis atomik agar field lain utuh.
  */
+function normalizeAgentSelection(raw) {
+  const sel = raw && typeof raw === 'object' ? raw : {};
+  const levels = ['auto', 'off', 'low', 'medium', 'high'];
+  const thinking = String(sel.thinking || 'auto').toLowerCase();
+  return {
+    agent: String(sel.agent || 'auto').toLowerCase(),
+    model: String(sel.model || ''),
+    auto_free: sel.auto_free === undefined ? true : Boolean(sel.auto_free),
+    thinking: levels.includes(thinking) ? thinking : 'auto',
+    paid_confirmed: Array.isArray(sel.paid_confirmed) ? sel.paid_confirmed.map(String) : [],
+  };
+}
+
 function saveAgentSelection(projectName, selection) {
   const raw = readWorkspaceRaw(projectName);
   if (!raw) return null;
@@ -4826,7 +4839,10 @@ const server = http.createServer(async (req, res) => {
   // ── Agent Hub (Fase 3) ───────────────────────────────────────────────────
   if (req.method === 'GET' && pathname === '/api/agents') {
     try {
-      const payload = await runStudioPython(['engine/agent_hub.py', 'agents'], 60000);
+      const projectArg = String(urlObj.searchParams.get('project') || '').trim();
+      const args = ['engine/agent_hub.py', 'agents'];
+      if (projectArg) args.push('--workspace', path.basename(projectArg));
+      const payload = await runStudioPython(args, 60000);
       return sendJson(res, 200, payload);
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal memuat Agent Hub', agents: [] });
@@ -4839,16 +4855,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') {
       const raw = readWorkspaceRaw(projectName);
       if (!raw) return sendJson(res, 404, { status: 'error', error: 'Proyek tidak ditemukan' });
-      const selection = raw.project.agent_selection || { agent: 'auto', model: '' };
+      const selection = normalizeAgentSelection(raw.project.agent_selection);
       return sendJson(res, 200, { status: 'ok', project_id: projectName, selection });
     }
     if (req.method === 'POST') {
       let body = {};
       try { body = await readJsonBody(req); } catch (_) {}
-      const selection = {
-        agent: String(body.agent || 'auto').toLowerCase(),
-        model: String(body.model || ''),
-      };
+      const current = normalizeAgentSelection((readWorkspaceRaw(projectName) || {}).project?.agent_selection);
+      const selection = normalizeAgentSelection({ ...current, ...body });
+      if (body.confirm_paid) {
+        // Konfirmasi berbayar dicatat SATU kali per model, per proyek.
+        const key = `${selection.agent}/${selection.model}`;
+        if (!selection.paid_confirmed.includes(key)) selection.paid_confirmed.push(key);
+      }
       try {
         const saved = saveAgentSelection(projectName, selection);
         if (!saved) return sendJson(res, 404, { status: 'error', error: 'Proyek tidak ditemukan' });
@@ -5403,7 +5422,6 @@ const server = http.createServer(async (req, res) => {
         active_provider: catalog.active_provider,
         active_model: catalog.active_model,
         reasoning_effort: catalog.reasoning_effort,
-        auto_fallback: catalog.auto_fallback,
         fallback_order: catalog.fallback_order,
         providers: verifiedProviders,
         quota: usage.providers || {},
