@@ -345,6 +345,8 @@ object LinuxRuntimeManager {
         }
     }
 
+    fun getAppContext(): Context? = appContext
+
     private val _setupStage = MutableStateFlow(1)
     val setupStage: StateFlow<Int> = _setupStage.asStateFlow()
 

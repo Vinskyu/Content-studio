@@ -523,7 +523,7 @@ object ChatController {
 
         clearError()
         _slowActionState.value = null
-        val appCtx = LinuxRuntimeManager.appContext
+        val appCtx = LinuxRuntimeManager.getAppContext()
         if (appCtx != null && !LocalStore.isNetworkAvailable(appCtx)) {
             _isStreaming.value = false
             _liveStatus.value = ""
@@ -601,7 +601,7 @@ object ChatController {
                         if (firstTokenAtMs == 0L) {
                             val waitSec = (now - streamStartedAt) / 1000L
                             if (waitSec >= 5L && _slowActionState.value == null) {
-                                val hasAlt = StudioRepository.modelsState.value.providers.count { it.ready } > 1
+                                val hasAlt = StudioRepository.modelsState.value.configured.count { it.value } > 1
                                 _slowActionState.value = SlowActionState(
                                     message = if (hasAlt) "Agak lambat (5d)..." else "Masih menunggu ${activeModel.ifBlank { activeProvider }} (5d)...",
                                     canSwitchModel = hasAlt,
