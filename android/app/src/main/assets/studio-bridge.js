@@ -3318,6 +3318,11 @@ async function handleHubChat(req, res, body, userMsg) {
     model = 'smart-auto';
   }
   const effort = body.effort ? String(body.effort) : '';
+  // Lampiran milik permintaan ini. Tanpa ini, `for (const file of attachments)`
+  // di bawah melempar ReferenceError dan stream chat menggantung.
+  const attachments = Array.isArray(body.attachments)
+    ? body.attachments.map(String).filter(Boolean)
+    : [];
   const requestedSession = String(body.session_id || body.sessionId || '').trim();
 
   const reqWs = body.workspace ? path.basename(String(body.workspace).trim()) : '';
@@ -3450,6 +3455,19 @@ async function handleHubChat(req, res, body, userMsg) {
           res.write(`event: meta\ndata: ${JSON.stringify(meta)}\n\n`);
         }
         emit({ type: 'meta', ...meta });
+        // Peringatan data satu kali untuk provider yang mencatat prompt (Kilo).
+        try {
+          const notice = String(meta.dataNotice || '');
+          if (notice) {
+            const noticeState = readState();
+            const shown = noticeState.shown_data_notices || {};
+            if (!shown[meta.provider]) {
+              noticeState.shown_data_notices = { ...shown, [meta.provider]: true };
+              writeState(noticeState);
+              emit({ type: 'data_warning', provider: meta.provider, text: notice });
+            }
+          }
+        } catch (_) {}
       } catch (_) {}
       return;
     }
@@ -5760,6 +5778,14 @@ if (require.main === module) {
   server.headersTimeout = 66000;
   server.listen(PORT, HOST, () => {
     console.log(`[studio-bridge] listening on http://${HOST}:${PORT}`);
+    // Provider tanpa kunci (Kilo anonim) butuh daftar model: isi sekali saat
+    // mulai hanya bila cache kosong/kedaluwarsa. Tidak memblokir server.
+    try {
+      if (process.env.CONTENTSTUDIO_BOOT_REFRESH !== '0') {
+        Promise.resolve(runStudioPython(['engine/model_discovery.py', 'boot-refresh'], 60000))
+          .catch(() => {});
+      }
+    } catch (_) {}
   });
 }
 

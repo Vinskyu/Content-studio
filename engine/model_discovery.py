@@ -42,6 +42,7 @@ PROVIDER_KIND = {
     "gemini": "gemini",
     "openrouter": "openrouter",
     "nvidia": "openai",
+    "kilo": "kilo",
     "antigravity": "cli",
 }
 
@@ -210,12 +211,45 @@ def _normalize_openrouter(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _normalize_kilo(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Hanya model gratis: `isFree`, ID berakhiran :free, atau harga prompt & completion 0."""
+    out: List[Dict[str, Any]] = []
+    for item in data.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if not mid:
+            continue
+        pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
+        free = bool(item.get("isFree")) or ":free" in mid.lower()
+        if not free:
+            try:
+                free = (float(str(pricing.get("prompt") or "1")) == 0.0
+                        and float(str(pricing.get("completion") or "1")) == 0.0)
+            except (TypeError, ValueError):
+                free = False
+        if not free:
+            continue
+        out.append({
+            "id": mid,
+            "label": str(item.get("name") or mid),
+            "context_window": item.get("context_length") or 0,
+            "capabilities": {"multimodal": False, "tools": True, "reasoning": False, "speed": "fast"},
+            "free": True,
+            "pricing": {k: pricing.get(k) for k in ("prompt", "completion")},
+            "may_train_on_prompts": bool(item.get("mayTrainOnYourPrompts")),
+        })
+    return out
+
+
 def normalize(provider: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
     kind = PROVIDER_KIND.get((provider or "").lower(), "openai")
     if kind == "gemini":
         return _normalize_gemini(data)
     if kind == "openrouter":
         return _normalize_openrouter(data)
+    if kind == "kilo":
+        return _normalize_kilo(data)
     return _normalize_openai(data)
 
 
@@ -260,6 +294,16 @@ def _headers(provider: str, key: str) -> Dict[str, str]:
     return headers
 
 
+def _key_optional(provider: str) -> bool:
+    """Provider yang model gratisnya boleh dipakai tanpa kunci (Kilo anonim)."""
+    try:
+        from engine import provider_config as pc
+
+        return bool((pc.PROVIDER_META.get((provider or "").lower()) or {}).get("key_optional"))
+    except Exception:
+        return False
+
+
 def fetch_models(provider: str, api_key: str = "", base_url: str = "",
                  timeout: Optional[float] = None) -> Dict[str, Any]:
     """Satu pengambilan /models. Tidak menyentuh cache; pemanggil yang mengurus."""
@@ -271,7 +315,7 @@ def fetch_models(provider: str, api_key: str = "", base_url: str = "",
             "id": "default", "label": "Antigravity (Bawaan)", "tier": "fast",
             "capabilities": {"multimodal": True, "tools": True, "reasoning": False, "speed": "fast"},
         }]}
-    if not api_key:
+    if not api_key and not _key_optional(provider):
         return {"ok": False, "models": [], "error": "Kunci API belum diisi"}
     if not base_url:
         return {"ok": False, "models": [], "error": "Base URL provider kosong"}
@@ -386,7 +430,8 @@ def refresh_all(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     results: Dict[str, Any] = {}
     for provider in pc.PROVIDER_IDS:
         creds = _provider_credentials(provider, cfg)
-        if provider not in pc.CLI_PROVIDERS and not creds["api_key"]:
+        keyless = bool((pc.PROVIDER_META.get(provider) or {}).get("key_optional"))
+        if provider not in pc.CLI_PROVIDERS and not creds["api_key"] and not keyless:
             results[provider] = {"ok": False, "skipped": True, "count": 0,
                                  "error": "Kunci API belum diisi"}
             continue
@@ -470,6 +515,23 @@ def provider_catalog_models(provider: str, cfg: Optional[Dict[str, Any]] = None,
 
 def cli_main(argv: Optional[List[str]] = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
+    if argv and argv[0] == "boot-refresh":
+        # Hanya provider tanpa kunci yang cache-nya kosong/kedaluwarsa: satu kali
+        # pengambilan saat aplikasi mulai, bukan setiap giliran chat.
+        from engine import provider_config as pc
+
+        cfg = pc.load_config()
+        names = model_policy.discovery_policy().get("boot_providers") or []
+        out: Dict[str, Any] = {}
+        for pid in names:
+            try:
+                data = models_for(str(pid), cfg)
+                out[str(pid)] = {"count": len(data.get("models") or []),
+                                 "error": data.get("error") or ""}
+            except Exception as exc:
+                out[str(pid)] = {"count": 0, "error": str(exc)[:120]}
+        print(json.dumps({"status": "ok", "providers": out}, ensure_ascii=False))
+        return 0
     if argv and argv[0] == "refresh-all":
         print(json.dumps(refresh_all(), ensure_ascii=False))
         return 0

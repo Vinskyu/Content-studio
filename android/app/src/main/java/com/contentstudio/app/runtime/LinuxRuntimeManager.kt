@@ -2251,6 +2251,7 @@ object LinuxRuntimeManager {
         onUiSync: ((scope: String, target: String) -> Unit)? = null,
         onActionPlan: ((ActionPlanCardData) -> Unit)? = null,
         onSuggestions: ((List<String>) -> Unit)? = null,
+        onDataWarning: ((provider: String, text: String) -> Unit)? = null,
         onDelta: (String) -> Unit,
         onDone: (String) -> Unit,
         onError: (String) -> Unit,
@@ -2345,6 +2346,11 @@ object LinuxRuntimeManager {
                                             approvePrompt = approvePrompt,
                                             status = "pending"
                                         )
+                                    )
+                                } else if (currentEvent == "data_warning" || type == "data_warning") {
+                                    onDataWarning?.invoke(
+                                        obj.optString("provider", ""),
+                                        obj.optString("text", ""),
                                     )
                                 } else if (currentEvent == "meta" || type == "meta") {
                                     onMeta?.invoke(

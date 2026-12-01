@@ -69,6 +69,14 @@ object ChatController {
     private val _thinkingEntries = MutableStateFlow<List<ThinkingEntry>>(emptyList())
     val thinkingEntries: StateFlow<List<ThinkingEntry>> = _thinkingEntries.asStateFlow()
 
+    // Peringatan data satu kali dari server (mis. model gratis Kilo mencatat prompt).
+    private val _dataWarning = MutableStateFlow<Pair<String, String>?>(null)
+    val dataWarning: StateFlow<Pair<String, String>?> = _dataWarning.asStateFlow()
+
+    fun clearDataWarning() {
+        _dataWarning.value = null
+    }
+
     private val _chatMode = MutableStateFlow("director")
     val chatMode: StateFlow<String> = _chatMode.asStateFlow()
 
@@ -608,6 +616,11 @@ object ChatController {
                 },
                 onSuggestions = { sugs ->
                     receivedSuggestions = sugs
+                },
+                onDataWarning = { provider, text ->
+                    if (text.isNotBlank()) {
+                        _dataWarning.value = provider to text
+                    }
                 },
                 onDelta = { delta ->
                     responseBuilder.append(delta)

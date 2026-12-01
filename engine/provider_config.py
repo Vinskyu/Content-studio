@@ -33,7 +33,7 @@ from engine.runtime import get_root_dir
 
 CONFIG_REL_PATH = os.path.join("config", "providers.json")
 
-DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia")
+DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia", "kilo")
 CLI_PROVIDERS = ("antigravity",)
 PROVIDER_IDS = CLI_PROVIDERS + DIRECT_PROVIDERS
 
@@ -70,6 +70,20 @@ PROVIDER_META: Dict[str, Dict[str, Any]] = {
         "base_url": "https://openrouter.ai/api/v1",
         "env_keys": ["OPENROUTER_API_KEY"],
         "needs_account_id": False,
+    },
+    "kilo": {
+        "label": "Kilo Gateway",
+        "kind": "direct",
+        "format": "openai",
+        # URL resmi menurut kilo.ai/docs/gateway (base URL `ai-gateway.kilo.ai/api/v1`).
+        # `api.kilo.ai/api/gateway` (tanpa /v1) menjawab isi yang sama, diakses 2026-12-01.
+        "base_url": "https://ai-gateway.kilo.ai/api/v1",
+        "docs": "https://kilo.ai/docs/gateway/api-reference",
+        "env_keys": ["KILO_API_KEY", "KILO_GATEWAY_API_KEY"],
+        "needs_account_id": False,
+        # Model gratis boleh dipakai tanpa kunci (anonim); kunci hanya menaikkan batas.
+        "key_optional": True,
+        "data_notice_key": "kilo",
     },
     "nvidia": {
         "label": "NVIDIA NIM",
@@ -114,14 +128,16 @@ PROVIDER_MODELS: Dict[str, List[Dict[str, Any]]] = {
     "groq": [],
     "openrouter": [],
     "nvidia": [],
+    "kilo": [],
 }
 
 DEFAULT_FALLBACK_ORDER = [
+    "antigravity",
+    "kilo",
     "groq",
     "gemini",
     "openrouter",
     "nvidia",
-    "antigravity",
 ]
 
 def default_config() -> Dict[str, Any]:
@@ -215,6 +231,10 @@ def resolve_key(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
 def resolve_base_url(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     provider = (provider or "").lower()
     cfg = config or load_config()
+    # Endpoint bisa diarahkan ke gateway sendiri/uji lewat env, tanpa mengubah kode.
+    override = os.environ.get("CONTENTSTUDIO_BASE_URL_" + provider.upper().replace("-", "_"))
+    if override and override.strip():
+        return override.strip()
     return str((PROVIDER_META.get(provider) or {}).get("base_url") or "")
 
 def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> bool:
@@ -222,6 +242,9 @@ def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> boo
     cfg = config or load_config()
     meta = PROVIDER_META.get(provider) or {}
     if meta.get("kind") == "cli":
+        return True
+    # Provider tanpa kunci (Kilo anonim) tetap terkonfigurasi walau kunci kosong.
+    if meta.get("key_optional"):
         return True
     if not resolve_key(provider, cfg):
         return False
@@ -238,6 +261,18 @@ def provider_models(provider: str, config: Optional[Dict[str, Any]] = None) -> L
     verified = (cfg.get("verified_models") or {}).get(provider)
     if isinstance(verified, list) and len(verified) > 0:
         return [dict(m) for m in verified]
+    # Provider tanpa kunci (Kilo anonim) memakai cache penemuan model terakhir
+    # supaya katalog terisi tanpa panggilan jaringan di jalur ini.
+    if (PROVIDER_META.get(provider) or {}).get("key_optional"):
+        try:
+            from engine import model_discovery as _md
+
+            cached = (_md.load_cache().get("providers") or {}).get(provider) or {}
+            models = cached.get("models") or []
+            if isinstance(models, list):
+                return [dict(m) for m in models if isinstance(m, dict)]
+        except Exception:
+            pass
     return []
 
 def get_model(provider: str, model_id: Optional[str], config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -386,7 +421,7 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
         models = [dict(m) for m in PROVIDER_MODELS["antigravity"]]
         return {"ok": True, "count": len(models), "models": models}
 
-    if not key:
+    if not key and not (PROVIDER_META.get(provider) or {}).get("key_optional"):
         cfg.setdefault("verified_models", {})[provider] = []
         save_config(cfg)
         return {"ok": False, "error": "API Key kosong"}
@@ -447,6 +482,38 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                     continue
                 caps = _caps(multimodal=False, tools=True, reasoning=False, speed="fast")
                 models.append(_model(mid, mid, caps, 131072))
+
+        elif provider == "kilo":
+            # Kilo Gateway: daftar model tanpa autentikasi untuk model gratis.
+            base = (base_url or resolve_base_url("kilo", cfg)).rstrip("/")
+            headers = {"Accept": "application/json", "User-Agent": "ContentStudio/1"}
+            if key and key != "cli":
+                headers["Authorization"] = f"Bearer {key}"
+            req = urllib.request.Request(f"{base}/models", headers=headers)
+            with _open(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for m in data.get("data") or []:
+                if not isinstance(m, dict):
+                    continue
+                mid = str(m.get("id") or "").strip()
+                if not mid:
+                    continue
+                pricing = m.get("pricing") if isinstance(m.get("pricing"), dict) else {}
+                is_free = bool(m.get("isFree")) or ":free" in mid.lower()
+                if not is_free:
+                    try:
+                        is_free = (float(str(pricing.get("prompt") or "1")) == 0.0
+                                   and float(str(pricing.get("completion") or "1")) == 0.0)
+                    except (TypeError, ValueError):
+                        is_free = False
+                if not is_free:
+                    continue
+                caps = _caps(multimodal=False, tools=True, reasoning=False, speed="fast")
+                item = _model(mid, str(m.get("name") or mid), caps,
+                              m.get("context_length") or 131072)
+                # Harga disimpan agar status gratis bisa dijelaskan ulang.
+                item["pricing"] = {k: pricing.get(k) for k in ("prompt", "completion")}
+                models.append(item)
 
         elif provider == "openrouter":
             # 1. Cek autentikasi key

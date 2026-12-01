@@ -429,6 +429,7 @@ def _stream_openai(url: str, headers: Dict[str, str], payload: Dict[str, Any],
     tool_map: Dict[int, Dict[str, Any]] = {}
     tokens = 0
     model = ""
+    serving_provider = ""
 
     def emit(chunk: str) -> None:
         if not chunk:
@@ -443,6 +444,8 @@ def _stream_openai(url: str, headers: Dict[str, str], payload: Dict[str, Any],
     stream_state: Dict[str, Any] = {"saw_event": False, "partial": False}
     for event in _safe_events(provider, url, headers, payload, stream_state):
         model = str(event.get("model") or model)
+        # Gateway (mis. Kilo/OpenRouter) menyertakan penyedia yang melayani.
+        serving_provider = str(event.get("provider") or serving_provider)
         usage = event.get("usage") or {}
         if usage:
             tokens = int(usage.get("total_tokens") or tokens)
@@ -483,6 +486,7 @@ def _stream_openai(url: str, headers: Dict[str, str], payload: Dict[str, Any],
         "tool_calls": tool_calls,
         "tokens": tokens,
         "model": model,
+        "provider": serving_provider,
         "partial": bool(stream_state.get("partial")),
     }
 
@@ -1643,6 +1647,7 @@ def run_agent_turn(
         "reportedModel": reported_model,
         "servingProvider": serving_provider,
         "modelMismatch": model_mismatch,
+        "dataNotice": model_policy.data_notice(used_provider),
         "probeNotice": probe_notice,
         "notice": "; ".join(filter(None, [
             _outcome_notice(switched_from, used_provider,

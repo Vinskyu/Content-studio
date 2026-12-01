@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "day": "2026-12-01",
+  "month": "2026-12",
+  "providers": {
+    "kilo": {
+      "requests_today": 0,
+      "tokens_today": 0,
+      "requests_month": 0,
+      "tokens_month": 0,
+      "last_used_at": "",
+      "models": {},
+      "limits": {},
+      "live_limits": {},
+      "retry_after_until": 0,
+      "synced_at": "2026-12-01T13:18:18+00:00",
+      "errors": 0
+    }
+  },
+  "last_sync": ""
+}

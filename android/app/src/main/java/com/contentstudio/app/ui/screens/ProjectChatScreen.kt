@@ -533,6 +533,25 @@ fun ProjectChatScreen(
             },
         )
     }
+
+    // Peringatan data satu kali untuk provider yang mencatat prompt (Kilo).
+    val dataWarning by ChatController.dataWarning.collectAsState()
+    dataWarning?.let { (provider, text) ->
+        StudioSheet(onDismiss = { ChatController.clearDataWarning() }) {
+            StudioSheetTitle(title = "Peringatan data", subtitle = provider)
+            Text(
+                text = text,
+                style = DS.TypeBody,
+                color = DS.TextSecondary,
+                modifier = Modifier.padding(top = DS.Space6),
+            )
+            StudioTextAction(
+                text = "Mengerti",
+                onClick = { ChatController.clearDataWarning() },
+                modifier = Modifier.padding(top = DS.Space10, bottom = DS.Space6),
+            )
+        }
+    }
 }
 
 @Composable

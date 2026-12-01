@@ -26,10 +26,11 @@ import re
 
 from engine import model_ledger
 from engine import model_policy
+from engine import provider_config as pc
 
 # Urutan tampil di sheet [Agent · Model]. Hanya provider resmi; label diambil
 # dari katalog provider, bukan dari tabel hardcode di sini.
-AGENT_ORDER = ["antigravity", "groq", "gemini", "openrouter", "nvidia"]
+AGENT_ORDER = ["antigravity", "kilo", "groq", "gemini", "openrouter", "nvidia"]
 
 # Tugas yang selalu memakai model kuat vs pekerjaan mekanis yang memakai model
 # cepat & murah. Nilainya adalah task_type milik task_router.
@@ -96,8 +97,20 @@ def build_agents(catalog, usage=None):
     for pid in AGENT_ORDER:
         provider = providers.get(pid) or {}
         label = str(provider.get("label") or pid)
+        raw_models = list(provider.get("models") or [])
+        # Provider tanpa kunci (Kilo anonim) belum punya daftar model sampai
+        # /models diambil sekali; ambil dari cache/live agar agen bisa siap.
+        if not raw_models and (pc.PROVIDER_META.get(pid) or {}).get("key_optional"):
+            try:
+                from engine import model_discovery as _md
+
+                # Hanya dari cache: tidak ada panggilan jaringan di jalur ini.
+                raw_models = _md.provider_catalog_models(pid, refresh_if_stale=False)
+            except Exception:
+                raw_models = []
+        keyless = bool((pc.PROVIDER_META.get(pid) or {}).get("key_optional"))
         models = []
-        for m in provider.get("models") or []:
+        for m in raw_models:
             mid = str(m.get("id") or "").strip()
             if not mid:
                 continue
@@ -144,6 +157,7 @@ def build_agents(catalog, usage=None):
             "ready": ready,
             "configured": configured,
             "loggedIn": logged_in,
+            "keyless": keyless,
             "models": models,
             "quota": {
                 "status": str(quota.get("status") or ("ok" if configured else "unconfigured")),

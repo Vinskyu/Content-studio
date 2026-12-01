@@ -66,6 +66,7 @@
     "gemini": {"requests_per_minute": 8, "concurrency": 1},
     "openrouter": {"requests_per_minute": 15, "concurrency": 1},
     "nvidia": {"requests_per_minute": 20, "concurrency": 1},
+    "kilo": {"requests_per_minute": 3, "concurrency": 1},
     "default": {"requests_per_minute": 10, "concurrency": 1}
   },
   "pacing": {
@@ -146,6 +147,12 @@
       "rule": "allow_list",
       "pricing_known": true,
       "auto_allow": ["default"]
+    },
+    "kilo": {
+      "rule": "id_suffix_or_zero_price",
+      "free_suffix": ":free",
+      "pricing_known": true,
+      "auto_allow": []
     }
   },
   "free_access_sources": {
@@ -153,7 +160,8 @@
     "gemini": "https://ai.google.dev/gemini-api/docs/pricing (tabel Free Tier, diakses 2026-12-01: gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite)",
     "openrouter": "https://openrouter.ai/docs/guides/routing/model-variants/free (diakses 2026-12-01: ID berakhiran :free; pricing prompt & completion 0)",
     "nvidia": "https://build.nvidia.com/models (katalog NIM, filter Free Endpoint) + https://integrate.api.nvidia.com/v1/models (daftar ID yang dilayani), diakses 2026-12-01; FAQ build.nvidia.com: semua model di katalog gratis untuk prototipe dengan batas rate, tanpa tagihan per token; catatan: halaman DeepSeek V4 per 2026-12-01 menandai Free Endpoint sebagai Deprecated",
-    "antigravity": "CLI bawaan lokal, tanpa penagihan per token"
+    "antigravity": "CLI bawaan lokal, tanpa penagihan per token",
+    "kilo": "https://kilo.ai/docs/gateway/api-reference + https://kilo.ai/docs/gateway/authentication + https://kilo.ai/docs/getting-started/rate-limits-and-costs (diakses 2026-12-01: base URL resmi ai-gateway.kilo.ai/api/v1, GET /models tanpa autentikasi, model gratis = ID :free atau harga prompt/completion 0, anonim 200 permintaan/jam per IP; https://api.kilo.ai/api/gateway juga menjawab isi identik saat diperiksa 2026-12-01 tetapi bukan base URL di dokumentasi). Data: dokumentasi Auto Free/Kilo menyatakan prompt dapat dicatat dan dipakai meningkatkan layanan pihak hulu (mis. NVIDIA free endpoint) \u2014 dicatat di data_notices."
   },
   "thinking": {
     "order": ["off", "low", "medium", "high"],
@@ -196,12 +204,21 @@
         "models": ["default"],
         "style": "cli_effort",
         "source": "Argumen --effort milik CLI bawaan"
+      },
+      "kilo": {
+        "models": [],
+        "style": "none",
+        "source": "Gateway meneruskan parameter ke banyak model hulu; parameter pemikiran tidak dikirim agar tidak ditolak 400"
       }
     }
+  },
+  "data_notices": {
+    "kilo": "Model gratis Kilo dapat diteruskan ke penyedia yang mencatat prompt. Jangan kirim data pribadi."
   },
   "model_discovery": {
     "cache_hours": 24,
     "timeout_seconds": 15,
+    "boot_providers": ["kilo"],
     "exclude_patterns": [
       "embed",
       "embedding",

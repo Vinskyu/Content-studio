@@ -249,6 +249,12 @@ def free_access(provider: str, policy: Optional[Dict[str, Any]] = None) -> Dict[
     }
 
 
+def data_notice(provider: str, policy: Optional[Dict[str, Any]] = None) -> str:
+    """Peringatan data sekali jalan untuk provider yang mencatat prompt."""
+    rows = _section("data_notices", policy)
+    return str(rows.get(str(provider or "").lower()) or "")
+
+
 def thinking_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     data = _section("thinking", policy)
     order = [str(x) for x in (data.get("order") or ["off", "low", "medium", "high"])]
@@ -341,5 +347,6 @@ def discovery_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "exclude_patterns": [str(p).lower() for p in (data.get("exclude_patterns") or [])],
         "gemini_required_method": str(data.get("gemini_required_method") or ""),
         "ready_after_real_use": bool(data.get("ready_after_real_use", True)),
+        "boot_providers": [str(p).lower() for p in (data.get("boot_providers") or [])],
     }
     return out
