@@ -2,7 +2,7 @@ name: Build Android APK (ARM64)
 
 on:
   push:
-    branches: [ main, master, provider-tambahan ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
