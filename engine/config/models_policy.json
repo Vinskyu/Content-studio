@@ -92,6 +92,8 @@
     "poll_seconds": 5,
     "short_wait_seconds": 120,
     "degrade_after_seconds": 60,
+    "max_ui_wait_seconds": 120,
+    "expire_grace_seconds": 60,
     "max_wait_seconds": 21600
   },
   "free_access": {

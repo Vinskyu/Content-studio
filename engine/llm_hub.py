@@ -1019,10 +1019,12 @@ def _tiered_catalog(cfg: Dict[str, Any]) -> Dict[str, Any]:
     for provider_row in rows:
         if not isinstance(provider_row, dict):
             continue
+        is_cli = str(provider_row.get("kind") or "") == "cli"
         models = [m for m in provider_row.get("models") or []
                   if isinstance(m, dict)
-                  and (m.get("tier") or model_policy.tier_for_model(str(m.get("id") or "")))]
-        if models or str(provider_row.get("kind") or "") == "cli":
+                  and (is_cli or m.get("tier")
+                       or model_policy.tier_for_model(str(m.get("id") or "")))]
+        if models or is_cli:
             filtered.append({**provider_row, "models": models})
     if not filtered:
         return catalog
@@ -1111,6 +1113,8 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
         pid = str(row.get("id") or "").lower()
         if not pid or not row.get("configured"):
             continue
+        if not _free_pool_with_cli(pid, cfg):
+            continue
         for item in row.get("models") or []:
             if not isinstance(item, dict):
                 continue
@@ -1119,7 +1123,13 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
                 continue
             tier = item.get("tier") or model_policy.tier_for_model(mid)
             if not tier:
-                continue
+                # Provider CLI (Antigravity) memakai model "default" yang tidak
+                # punya nama bertier. Ia tetap kandidat dan dianggap cocok
+                # dengan tugas apa pun; yang menolaknya hanya status kuota.
+                if pid in pc.CLI_PROVIDERS:
+                    tier = wanted
+                else:
+                    continue
             row_state = model_ledger.status(pid, mid)
             pool.append({
                 "provider": pid,
@@ -1131,11 +1141,100 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
                 "proven": bool(row_state["proven_free"]),
                 "task_type": task_type,
             })
-    pool.sort(key=lambda c: (0 if c.get("proven") else 1,
+    # Antigravity (login/CLI lokal) selalu dicoba lebih dulu bila siap: tanpa
+    # syarat "terbukti gratis", tanpa penantian kuota. Provider lain tambahan.
+    pool.sort(key=lambda c: (0 if c.get("provider") in pc.CLI_PROVIDERS else 1,
+                             0 if c.get("proven") else 1,
                              0 if c.get("tier") == wanted else 1,
                              0 if qg.is_available(c.get("provider") or "") else 1,
                              str(c.get("model"))))
     return qg.prepare_candidates(pool, task_type, conversation_id)
+
+
+def antigravity_ready() -> bool:
+    """Antigravity siap bila CLI/login bawaannya benar-benar tersedia."""
+    try:
+        return bool(_cli_binary("antigravity"))
+    except Exception:
+        return False
+
+
+def _free_pool_with_cli(pid: str, cfg: Dict[str, Any]) -> bool:
+    """Provider CLI hanya masuk kandidat bila login/CLI-nya nyata."""
+    if pid not in pc.CLI_PROVIDERS:
+        return True
+    return antigravity_ready() if pid == "antigravity" else False
+
+
+def no_candidate_cause(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Sebab nyata saat tidak ada kandidat sama sekali (K3).
+
+    Sebab permanen (belum login, belum ada kunci, kumpulan model kosong)
+    TIDAK boleh masuk antrean: hasilnya satu pesan + satu aksi. Menunggu
+    hanya diberikan untuk limit nyata dengan waktu reset yang diketahui.
+    """
+    cfg = cfg or pc.load_config()
+    antigravity = antigravity_ready()
+    keyed: List[str] = []
+    empty_models: List[str] = []
+    for pid in pc.DIRECT_PROVIDERS:
+        if not pc.resolve_key(pid, cfg):
+            continue
+        keyed.append(pid)
+        if not ((cfg.get("verified_models") or {}).get(pid) or []):
+            empty_models.append(pid)
+
+    if not antigravity and not keyed:
+        return {
+            "cause": "no_credentials",
+            "wait_seconds": 0,
+            "message": ("Belum ada kunci API dan Antigravity belum login. "
+                        "Tambahkan satu kunci atau login Antigravity."),
+            "action": "open_api_keys",
+            "actionLabel": "Buka API Keys",
+        }
+    if keyed and empty_models and len(empty_models) == len(keyed):
+        return {
+            "cause": "empty_models",
+            "wait_seconds": 0,
+            "message": ("Kunci tersimpan, tetapi daftar model masih kosong. "
+                        "Buka API Keys dan simpan ulang kunci untuk mengambil model."),
+            "action": "open_api_keys",
+            "actionLabel": "Buka API Keys",
+        }
+
+    # Limit nyata: pilih reset terdekat dari provider yang punya kandidat.
+    best_wait = 0
+    best_provider = ""
+    for pid in (["antigravity"] if antigravity else []) + keyed:
+        remaining = qg.cooldown_remaining(pid)
+        if remaining > 0 and (best_wait == 0 or remaining < best_wait):
+            best_wait, best_provider = remaining, pid
+    if best_wait > 0:
+        target = time.strftime("%H.%M", time.localtime(time.time() + best_wait))
+        return {
+            "cause": "rate_limit",
+            "wait_seconds": best_wait,
+            "provider": best_provider,
+            "message": f"Limit {best_provider} sampai {target}. Bisa menunggu atau pilih agen lain.",
+            "action": "open_agent_picker",
+            "actionLabel": "Pilih agen lain",
+        }
+
+    return {
+        "cause": "no_free_model",
+        "wait_seconds": 0,
+        "message": ("Auto gratis tidak menemukan model yang boleh dipakai. "
+                    "Matikan Auto lalu pilih agen dan model secara manual."),
+        "action": "disable_auto",
+        "actionLabel": "Matikan Auto gratis",
+    }
+
+
+def _ui_wait_seconds(seconds: int) -> int:
+    """Batas total menunggu di layar tanpa pilihan aksi (K3: maks 2 menit)."""
+    cap = int(model_policy.queue_policy().get("max_ui_wait_seconds") or 120)
+    return max(1, min(int(seconds or 0) or cap, cap))
 
 
 def _thinking_for(auto_free: bool, prefs: Dict[str, Any], task_type: str,
@@ -1321,24 +1420,43 @@ def run_agent_turn(
     from engine import request_queue as rq
 
     if not candidates:
-        wait_seconds = int(model_policy.queue_policy()["poll_seconds"])
-        item = rq.enqueue(user_prompt, workspace=workspace, session_id=session_id or "",
-                          task_type=task_type, provider="", model="",
-                          wait_seconds=wait_seconds, attachments=attachments)
-        message = ("Semua model gratis sedang tidak tersedia; permintaan menunggu "
-                   "otomatis. Matikan Auto bila ingin memilih model manual.")
-        meta = {"mode": "auto", "taskType": task_type, "provider": "", "model": "",
-                "queued": True, "notice": message, "autoFree": True,
-                "action": "disable_auto", "actionLabel": "Matikan Auto untuk memilih manual"}
+        # K3: sebab permanen tidak masuk antrean; hanya limit nyata yang menunggu,
+        # dibatasi 2 menit dan punya batas kedaluwarsa.
+        reason = no_candidate_cause(cfg)
+        wait_seconds = int(reason.get("wait_seconds") or 0)
+        meta = {"mode": "auto" if auto_free else "manual", "taskType": task_type,
+                "provider": "", "model": "", "queued": False,
+                "notice": reason["message"], "autoFree": auto_free,
+                "cause": reason["cause"], "action": reason["action"],
+                "actionLabel": reason["actionLabel"]}
+        if wait_seconds > 0:
+            policy = model_policy.queue_policy()
+            bounded = _ui_wait_seconds(wait_seconds)
+            item = rq.enqueue(user_prompt, workspace=workspace, session_id=session_id or "",
+                              task_type=task_type, provider=reason.get("provider") or "",
+                              model="", wait_seconds=bounded, attachments=attachments,
+                              expire_seconds=int(policy.get("expire_grace_seconds") or 60))
+            message = str((item or {}).get("message") or reason["message"])
+            meta.update({"queued": True, "queue": (item or {}).get("id") or "",
+                         "notice": message, "waitSeconds": bounded})
+            _emit_meta(meta)
+            if event_callback:
+                try:
+                    event_callback({"type": "meta", **meta})
+                except Exception:
+                    pass
+            return {"status": "queued", "queued": True, "reply": message, "provider": "",
+                    "model": "", "task_type": task_type,
+                    "queue": (item or {}).get("id") or "", "meta": meta, "steps": []}
         _emit_meta(meta)
         if event_callback:
             try:
                 event_callback({"type": "meta", **meta})
             except Exception:
                 pass
-        return {"status": "queued", "queued": True, "reply": message, "provider": "",
-                "model": "", "task_type": task_type, "queue": (item or {}).get("id") or "",
-                "meta": meta, "steps": []}
+        return {"status": "error", "queued": False, "reply": reason["message"],
+                "provider": "", "model": "", "task_type": task_type,
+                "cause": reason["cause"], "meta": meta, "steps": []}
 
     backup_model = False
     try:
@@ -1355,15 +1473,20 @@ def run_agent_turn(
         if auto_free and (int(exc.status) in (0, 408, 409, 429) or int(exc.status) >= 500):
             # Auto gratis sudah memakai satu pindah yang diizinkan: sisanya ANTRE,
             # bukan galat, dan tanpa model berbayar sebagai cadangan.
-            wait_seconds = int(exc.retry_after or model_policy.queue_policy()["poll_seconds"])
+            policy = model_policy.queue_policy()
+            # Hanya limit nyata yang menunggu: dibatasi 2 menit, lalu galat.
+            wait_seconds = _ui_wait_seconds(
+                int(exc.retry_after or policy["poll_seconds"]))
             item = rq.enqueue(user_prompt, workspace=workspace, session_id=session_id or "",
                               task_type=task_type, provider=exc.provider or "",
                               model=route.get("model") or "", wait_seconds=wait_seconds,
-                              attachments=attachments)
-            message = (f"Semua model gratis sedang sibuk ({exc}). Permintaan menunggu "
-                       "otomatis; matikan Auto bila ingin memilih model manual.")
+                              attachments=attachments,
+                              expire_seconds=int(policy.get("expire_grace_seconds") or 60))
+            message = (f"Limit {exc.provider or 'provider'} \u00b1{wait_seconds} dtk "
+                       "(reset dikenal) \u2014 permintaan dilanjutkan otomatis.")
             meta = {"mode": "auto", "taskType": task_type, "provider": "", "model": "",
                     "queued": True, "notice": message, "autoFree": True,
+                    "cause": "rate_limit", "waitSeconds": wait_seconds,
                     "action": "disable_auto",
                     "actionLabel": "Matikan Auto untuk memilih manual"}
             _emit_meta(meta)
@@ -1404,17 +1527,39 @@ def run_agent_turn(
                 except Exception:
                     outcome = None
         if outcome is None:
+            wait_raw = int(exc.wait_seconds or 0)
+            if wait_raw <= 0:
+                # Tanpa limit yang jelas: jangan menunggu tanpa sebab.
+                meta = {"mode": "auto" if auto_free else "manual",
+                        "taskType": profile.get("task_type"), "provider": "", "model": "",
+                        "queued": False, "notice": str(exc), "autoFree": auto_free,
+                        "cause": "rate_limit_unknown", "action": "retry",
+                        "actionLabel": "Coba lagi"}
+                _emit_meta(meta)
+                if event_callback:
+                    try:
+                        event_callback({"type": "meta", **meta})
+                    except Exception:
+                        pass
+                return {"status": "error", "queued": False, "reply": str(exc),
+                        "provider": "", "model": "",
+                        "task_type": profile.get("task_type"), "meta": meta, "steps": []}
+            wait_seconds = _ui_wait_seconds(wait_raw)
+            policy = model_policy.queue_policy()
             item = rq.enqueue(
                 user_prompt, workspace=workspace, session_id=session_id or "",
                 task_type=profile.get("task_type") or "fast_chat",
                 provider=exc.provider or route.get("provider") or "",
-                model=route.get("model") or "", wait_seconds=int(exc.wait_seconds or 0),
+                model=route.get("model") or "", wait_seconds=wait_seconds,
                 attachments=attachments,
+                expire_seconds=int(policy.get("expire_grace_seconds") or 60),
             )
             message = str((item or {}).get("message") or exc)
             meta = {"mode": "auto" if auto_free else "manual",
                     "taskType": profile.get("task_type"), "provider": "", "model": "",
-                    "queued": True, "notice": message, "autoFree": auto_free}
+                    "queued": True, "notice": message, "autoFree": auto_free,
+                    "cause": "rate_limit", "waitSeconds": wait_seconds,
+                    "action": "retry", "actionLabel": "Coba lagi"}
             _emit_meta(meta)
             if event_callback:
                 try:

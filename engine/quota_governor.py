@@ -589,7 +589,10 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                 wait_seconds=cooldown_remaining(provider, state), provider=provider,
             )
 
-        waited_total += wait_for_pacing(provider, deadline)
+        if str(candidate.get("kind") or "") != "cli":
+            # Provider CLI lokal (Antigravity) tidak punya laju HTTP untuk
+            # ditahan: pacing hanya berlaku untuk provider jaringan.
+            waited_total += wait_for_pacing(provider, deadline)
         sem = _global_semaphore()
         acquired_at = time.time()
         if not sem.acquire(timeout=max(0.0, deadline - acquired_at)):

@@ -81,7 +81,8 @@ def inline_message(provider: str, wait_seconds: int) -> str:
 
 def enqueue(prompt: str, workspace: str = "", session_id: str = "",
             task_type: str = "fast_chat", provider: str = "", model: str = "",
-            wait_seconds: int = 0, attachments: Optional[List[str]] = None) -> Dict[str, Any]:
+            wait_seconds: int = 0, attachments: Optional[List[str]] = None,
+            expire_seconds: int = 0) -> Dict[str, Any]:
     prompt = str(prompt or "").strip()
     if not prompt:
         return {}
@@ -105,6 +106,10 @@ def enqueue(prompt: str, workspace: str = "", session_id: str = "",
         "attachments": list(attachments or []),
         "attempts": 0,
         "message": inline_message(provider, wait_seconds),
+        # Batas tunggu: hitung mundur yang habis tanpa perubahan kondisi
+        # berhenti sebagai galat jelas, bukan menunggu selamanya.
+        "expires_at": _now() + max(0, int(wait_seconds)) + int(expire_seconds or 0)
+        if int(wait_seconds) > 0 else 0,
         "reply": "",
         "error": "",
     }
@@ -121,7 +126,28 @@ def list_items(statuses: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     return [i for i in items if str(i.get("status") or "").lower() in wanted]
 
 
+def expire_overdue(now: Optional[float] = None) -> int:
+    """Tandai item yang batas tunggunya lewat sebagai gagal (dengan sebab)."""
+    current = now if now is not None else _now()
+    queue = load_queue()
+    changed = 0
+    for item in queue["items"]:
+        if item.get("status") != WAITING:
+            continue
+        expires_at = float(item.get("expires_at") or 0)
+        if expires_at and expires_at <= current:
+            item["status"] = FAILED
+            item["error"] = str(item.get("error") or
+                                "Batas tunggu habis dan kondisi belum berubah. Coba lagi.")
+            item["finished_at"] = current
+            changed += 1
+    if changed:
+        save_queue(queue)
+    return changed
+
+
 def current_status() -> Dict[str, Any]:
+    expire_overdue()
     waiting = list_items([WAITING])
     running = list_items([RUNNING])
     message = ""
@@ -207,6 +233,7 @@ def prune(max_items: int = 50) -> None:
 
 def drain_once(sender: Optional[Any] = None) -> Dict[str, Any]:
     """Kirim tepat SATU panggilan untuk item yang sudah waktunya."""
+    expire_overdue()
     item = due_item()
     if not item:
         return {"status": "idle", "sent": 0}

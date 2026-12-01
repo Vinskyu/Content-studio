@@ -225,7 +225,8 @@ def shortlist_size(policy: Optional[Dict[str, Any]] = None) -> int:
 def queue_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
     data = _section("queue", policy)
     out: Dict[str, int] = {}
-    for key in ("poll_seconds", "short_wait_seconds", "degrade_after_seconds", "max_wait_seconds"):
+    for key in ("poll_seconds", "short_wait_seconds", "degrade_after_seconds",
+                "max_ui_wait_seconds", "expire_grace_seconds", "max_wait_seconds"):
         try:
             out[key] = int(data.get(key))
         except (TypeError, ValueError):

@@ -219,11 +219,16 @@ class HubModeTest(LedgerTest):
                 mock.patch.object(llm_hub, "_free_candidates", return_value=pool or []):
             return llm_hub.run_agent_turn("halo", workspace="proyek-a", timeout=5, **kwargs)
 
-    def test_empty_free_pool_queues_with_disable_auto_action(self):
+    def test_empty_free_pool_reports_cause_instead_of_queueing(self):
+        # K3: kumpulan model kosong adalah sebab permanen, jadi bukan antrean.
+        # Kontrak lama (selalu "queued") justru gejala yang dilaporkan di HP:
+        # chat menunggu terus tanpa pernah menjawab. Sekarang wajib satu pesan
+        # dengan sebab + satu aksi.
         result = self._run()
-        self.assertTrue(result["queued"])
-        self.assertEqual(result["meta"]["action"], "disable_auto")
-        self.assertIn("Matikan Auto", result["meta"]["notice"])
+        self.assertFalse(result["queued"], result)
+        self.assertEqual(result["status"], "error")
+        self.assertIn(result["meta"]["action"], ("open_api_keys", "disable_auto"))
+        self.assertTrue(result["meta"]["notice"])
 
     def test_free_failure_after_one_switch_queues(self):
         pool = [candidate("groq", "openai/gpt-oss-120b"),
