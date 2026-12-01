@@ -124,9 +124,24 @@
     },
     "nvidia": {
       "rule": "allow_list",
-      "pricing_known": false,
+      "pricing_known": true,
       "allow_proven_by_usage": true,
-      "auto_allow": []
+      "auto_allow": [
+        "deepseek-ai/deepseek-v4-flash",
+        "deepseek-ai/deepseek-v4-flash-0731",
+        "deepseek-ai/deepseek-v4-pro",
+        "deepseek-ai/deepseek-v4-pro-0813",
+        "moonshotai/kimi-k3.1-pro",
+        "mistralai/mistral-large-4-1t-a52b",
+        "minimaxai/minimax-m3.1-flash",
+        "z-ai/glm-5.3-flash",
+        "stepfun-ai/step-5-preview",
+        "poolside/laguna-xs-2.1",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-bolt-e4b",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+      ]
     },
     "antigravity": {
       "rule": "allow_list",
@@ -138,7 +153,7 @@
     "groq": "https://console.groq.com/docs/rate-limits (free plan: openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b)",
     "gemini": "https://ai.google.dev/gemini-api/docs/pricing (Free Tier: gemini-3.8-flash, 3.7/3.6-flash, 3.5-flash, 3.5/3.1-flash-lite)",
     "openrouter": "https://openrouter.ai/docs/guides/routing/model-variants/free (ID berakhiran :free; pricing prompt & completion 0)",
-    "nvidia": "https://build.nvidia.com (NIM tidak memuat harga di /models; model hanya menjadi gratis terbukti setelah pemakaian nyata berhasil)",
+    "nvidia": "https://build.nvidia.com/models (katalog NIM, filter Free Endpoint) + https://integrate.api.nvidia.com/v1/models (daftar ID yang dilayani), diakses 2026-12-01; FAQ build.nvidia.com: semua model di katalog gratis untuk prototipe dengan batas rate, tanpa tagihan per token",
     "antigravity": "CLI bawaan lokal, tanpa penagihan per token"
   },
   "thinking": {
