@@ -186,6 +186,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     onBack = { stack.removeAt(stack.lastIndex) },
                     onOpenStage = { stage -> openStage(stage, state.branch) },
                     onOpenAgentPicker = { open(StudioNavState.Project(state.project)) },
+                    onOpenApiKeys = { open(StudioNavState.ApiKeys) },
                 )
 
                 is StudioNavState.IdeaThread -> IdeaThreadScreen(

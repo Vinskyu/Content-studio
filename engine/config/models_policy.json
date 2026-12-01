@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "tiers": {
+    "strong": {
+      "patterns": [
+        "pro",
+        "opus",
+        "sonnet",
+        "gpt-5",
+        "o3",
+        "o4",
+        "large",
+        "70b",
+        "72b",
+        "120b",
+        "235b",
+        "405b",
+        "deepseek-r1",
+        "deepseek-v3",
+        "reason",
+        "thinking",
+        "r1",
+        "max",
+        "ultra"
+      ]
+    },
+    "fast": {
+      "patterns": [
+        "flash",
+        "lite",
+        "mini",
+        "instant",
+        "small",
+        "nano",
+        "haiku",
+        "8b",
+        "7b",
+        "4b",
+        "turbo",
+        "speed"
+      ]
+    }
+  },
+  "task_kinds": {
+    "mechanical": ["fast_chat", "pipeline_execution", "multimodal_visual"],
+    "heavy": ["deep_creative", "complex_agent"]
+  },
+  "latency_thresholds_seconds": {
+    "mechanical": 15,
+    "heavy": 60
+  },
+  "context_budget_by_task": {
+    "fast_chat": {"context_tokens": 4000, "max_tokens": 700, "history_messages": 6},
+    "pipeline_execution": {"context_tokens": 8000, "max_tokens": 1600, "history_messages": 8},
+    "multimodal_visual": {"context_tokens": 12000, "max_tokens": 1200, "history_messages": 4},
+    "deep_creative": {"context_tokens": 16000, "max_tokens": 3000, "history_messages": 10},
+    "complex_agent": {"context_tokens": 20000, "max_tokens": 4000, "history_messages": 12}
+  },
+  "history_compaction": {
+    "summary_max_chars": 900,
+    "message_max_chars": 700
+  },
+  "initial_rate_per_provider": {
+    "antigravity": {"requests_per_minute": 6, "concurrency": 1},
+    "groq": {"requests_per_minute": 20, "concurrency": 1},
+    "gemini": {"requests_per_minute": 8, "concurrency": 1},
+    "openrouter": {"requests_per_minute": 15, "concurrency": 1},
+    "nvidia": {"requests_per_minute": 20, "concurrency": 1},
+    "custom": {"requests_per_minute": 10, "concurrency": 1},
+    "default": {"requests_per_minute": 10, "concurrency": 1}
+  },
+  "pacing": {
+    "min_rate_ratio": 0.1,
+    "increase_per_success": 0.1,
+    "decrease_factor": 0.5,
+    "wait_jitter_seconds": 0.5,
+    "max_wait_seconds": 120
+  },
+  "cooldown_seconds": 600,
+  "limits": {
+    "max_concurrent": 2,
+    "max_per_minute": 30
+  },
+  "storm": {
+    "failure_threshold": 5,
+    "window_seconds": 30,
+    "pause_seconds": 60
+  },
+  "deadline_seconds": 90,
+  "max_calls_per_request": 3,
+  "shortlist_size": 3,
+  "queue": {
+    "poll_seconds": 5,
+    "short_wait_seconds": 120,
+    "degrade_after_seconds": 60,
+    "max_wait_seconds": 21600
+  },
+  "model_discovery": {
+    "cache_hours": 24,
+    "timeout_seconds": 15,
+    "exclude_patterns": [
+      "embed",
+      "embedding",
+      "whisper",
+      "tts",
+      "audio",
+      "speech",
+      "voice",
+      "guard",
+      "moderation",
+      "rerank",
+      "aqa",
+      "imagen",
+      "image",
+      "diffusion",
+      "dall-e",
+      "clip-search"
+    ],
+    "gemini_required_method": "generateContent",
+    "ready_after_real_use": true
+  }
+}

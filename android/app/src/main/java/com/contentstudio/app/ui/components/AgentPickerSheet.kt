@@ -24,6 +24,7 @@ import com.contentstudio.app.ui.theme.StudioChoiceRow
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioSheet
 import com.contentstudio.app.ui.theme.StudioSheetTitle
+import com.contentstudio.app.ui.theme.StudioTextAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +40,7 @@ fun AgentPickerSheet(
     project: String,
     onDismiss: () -> Unit,
     onSelectionChanged: (String, String) -> Unit,
+    onOpenApiKeys: () -> Unit = {},
 ) {
     var agents by remember { mutableStateOf<List<AgentInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -94,14 +96,21 @@ fun AgentPickerSheet(
                     Text(
                         text = buildString {
                             append(agent.name)
-                            append(if (agent.ready) "" else " · belum siap")
+                            if (!agent.ready && !agent.isUnconfigured) append(" · belum siap")
                             agent.quotaRemaining?.let { append(" · sisa $it") }
                             if (agent.quotaLabel.isNotBlank()) append(" · ${agent.quotaLabel}")
                         },
                         style = DS.TypeLabel,
                         color = if (agent.ready) DS.TextSecondary else DS.TextMuted,
                     )
-                    if (agent.models.isEmpty()) {
+                    if (agent.isUnconfigured) {
+                        Text(
+                            text = "belum dikonfigurasi",
+                            style = DS.TypeMeta,
+                            color = DS.TextMuted,
+                        )
+                        StudioTextAction(text = "API Keys", onClick = onOpenApiKeys)
+                    } else if (agent.models.isEmpty()) {
                         Text(text = "Belum ada model terverifikasi", style = DS.TypeMeta, color = DS.TextMuted)
                     }
                     agent.models.forEach { model: AgentModel ->

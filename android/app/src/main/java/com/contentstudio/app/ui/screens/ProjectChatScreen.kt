@@ -74,6 +74,7 @@ fun ProjectChatScreen(
     onBack: () -> Unit,
     onOpenStage: (StudioStage) -> Unit,
     onOpenAgentPicker: () -> Unit,
+    onOpenApiKeys: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -460,6 +461,10 @@ fun ProjectChatScreen(
             project = project,
             onDismiss = { showAgentSheet = false },
             onSelectionChanged = { _, _ -> },
+            onOpenApiKeys = {
+                showAgentSheet = false
+                onOpenApiKeys()
+            },
         )
     }
 }

@@ -29,6 +29,12 @@ EXCLUDED_STARTS = (
     "library/topic_history",
     "config/providers",
     "config/usage_ledger",
+    "engine/config/providers",
+    "engine/config/usage_ledger",
+    "engine/config/quota_state",
+    "engine/config/models_cache",
+    "engine/config/queue",
+    "engine/config/call_history",
 )
 EXCLUDED_ENDS = (".tmp", ".log", ".pyc")
 

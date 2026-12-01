@@ -580,9 +580,13 @@ def cmd_render_start(project: str, safe_zone: bool = True, ratio: Optional[str] 
     if ratio:
         pj_ratio["aspect_ratio"] = ratio
         write_project_json(clean_p, pj_ratio)
-    res = call_bridge("POST", f"/render/{clean_p}", {
+    # Rasio yang dipilih pengguna wajib dikirim ke pipeline render, bukan hanya
+    # disimpan di project.json: pipeline memilih dimensi kanvas dari nilai ini.
+    chosen_ratio = str(pj_ratio.get("aspect_ratio") or "9:16")
+    res = call_bridge("POST", f"/workspaces/{urllib.parse.quote(clean_p)}/render", {
         "safe_zone": safe_zone,
-        "aspect_ratio": ratio or pj_ratio.get("aspect_ratio", "9:16"),
+        "ratio": chosen_ratio,
+        "aspect_ratio": chosen_ratio,
         "resolution": pj_ratio.get("resolution"),
         "long_form": pj_ratio.get("format_scale") == "long",
     })

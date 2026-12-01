@@ -73,7 +73,11 @@ data class AgentInfo(
     val models: List<AgentModel>,
     val quotaLabel: String = "",
     val quotaRemaining: Int? = null,
-)
+    val quotaStatus: String = "",
+) {
+    /** Provider tanpa kunci: status kuota "unconfigured" dari Agent Hub. */
+    val isUnconfigured: Boolean get() = quotaStatus.equals("unconfigured", ignoreCase = true)
+}
 
 data class AgentHubState(
     val agents: List<AgentInfo> = emptyList(),
@@ -404,6 +408,7 @@ object StudioProjectsRepository {
                     models = models,
                     quotaLabel = quota?.optString("label").orEmpty(),
                     quotaRemaining = if (quota != null && !quota.isNull("remaining")) quota.optInt("remaining") else null,
+                    quotaStatus = quota?.optString("status").orEmpty(),
                 ),
             )
         }

@@ -442,7 +442,14 @@ def parse_dimensions(plan: Dict[str, Any], preview_mode: bool) -> Tuple[int, int
     output_cfg = plan.get("output", {})
     # Rasio & resolusi boleh berasal dari output plan, atau fallback ke
     # kontrak proyek (aspect_ratio/resolution) agar tidak terkunci ke 16:9.
-    aspect_str = str(output_cfg.get("aspect") or plan.get("aspect_ratio") or "16:9").lower()
+    # `aspect_ratio` ikut dibaca: render start menyimpan rasio pilihan dengan
+    # kunci itu, sehingga tanpa baris ini rasio pilihan tidak pernah dipakai.
+    aspect_str = str(
+        output_cfg.get("aspect")
+        or output_cfg.get("aspect_ratio")
+        or plan.get("aspect_ratio")
+        or "16:9"
+    ).lower()
     res_spec = output_cfg.get("resolution") or plan.get("resolution") or "1080p"
     fps_val = output_cfg.get("fps", 30)
 
