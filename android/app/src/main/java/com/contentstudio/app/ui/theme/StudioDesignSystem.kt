@@ -41,7 +41,7 @@ object StudioDesignSystem {
     val ShapeInner = RoundedCornerShape(6.dp)
     val ShapeButton = RoundedCornerShape(8.dp)
     val ShapeInput = RoundedCornerShape(10.dp)
-    val ShapeCard = RoundedCornerShape(10.dp)
+    val ShapeCard = RoundedCornerShape(12.dp)
     val ShapeSheet = RoundedCornerShape(16.dp)
     val ShapeMedia = RoundedCornerShape(8.dp)
 
@@ -61,6 +61,10 @@ object StudioDesignSystem {
     val Space32 = 32.dp
 
     // ── Ukuran tetap ─────────────────────────────────────────────────────────
+    val CardRadius = 12.dp
+    val BottomBarHeight = 56.dp
+    val TouchTarget = 48.dp
+    val CoverAspect = 4f / 5f
     val TopBarHeight = 52.dp
     val TabStripHeight = 40.dp
     val RowHeight = 56.dp
@@ -211,6 +215,13 @@ object StudioDesignSystem {
     )
     val TypeOnboardTinyButton = TextStyle(
         fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 10.sp,
+    )
+    val TypeCoverInitial = TextStyle(
+        fontFamily = Sans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        color = TextMuted,
     )
     val TypeTab = TextStyle(
         fontFamily = Sans,

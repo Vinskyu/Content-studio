@@ -2,6 +2,7 @@ package com.contentstudio.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +34,13 @@ private val DS = StudioDesignSystem
 
 @Composable
 fun SettingsScreen(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onOpenApiKeys: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenVoiceover: () -> Unit,
     onOpenCallHistory: () -> Unit = {},
+    onOpenAgentDiagnostics: () -> Unit = {},
+    onSelectTab: (com.contentstudio.app.ui.components.StudioRootTab) -> Unit = {},
 ) {
     val status by StudioRepository.runtimeStatus.collectAsState()
     val models by StudioRepository.modelsState.collectAsState()
@@ -57,6 +60,12 @@ fun SettingsScreen(
         StudioTopBar(title = "Pengaturan", onBack = onBack)
         StudioRowDivider()
 
+        StudioListRow(
+            title = "Agen",
+            subtitle = "Status provider dan model terpilih",
+            onClick = onOpenAgentDiagnostics,
+        )
+        StudioRowDivider()
         StudioListRow(
             title = "API Keys",
             onClick = onOpenApiKeys,
@@ -85,6 +94,11 @@ fun SettingsScreen(
             onClick = onOpenExtensions,
         )
         StudioRowDivider()
+        Box(modifier = Modifier.weight(1f))
+        com.contentstudio.app.ui.components.StudioBottomBar(
+            selected = com.contentstudio.app.ui.components.StudioRootTab.SETTINGS,
+            onSelect = onSelectTab,
+        )
     }
 
     if (showRuntime) {

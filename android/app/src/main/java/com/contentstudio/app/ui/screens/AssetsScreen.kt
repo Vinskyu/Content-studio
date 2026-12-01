@@ -149,17 +149,17 @@ fun AssetsScreen(
             )
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(DS.Space4),
-                horizontalArrangement = Arrangement.spacedBy(DS.Space4),
-                verticalArrangement = Arrangement.spacedBy(DS.Space4),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(DS.Space16),
+                horizontalArrangement = Arrangement.spacedBy(DS.Space12),
+                verticalArrangement = Arrangement.spacedBy(DS.Space12),
             ) {
                 items(assets, key = { it.relativePath.ifBlank { it.id } }) { asset ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(1f)
+                            .aspectRatio(DS.CoverAspect)
                             .clip(DS.ShapeMedia)
                             .background(DS.BgSurface)
                             .clickable { assigning = asset },

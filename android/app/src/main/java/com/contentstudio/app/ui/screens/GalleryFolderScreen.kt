@@ -1,16 +1,18 @@
 package com.contentstudio.app.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -40,10 +42,11 @@ import com.contentstudio.app.runtime.GalleryBranchFolder
 import com.contentstudio.app.runtime.GalleryFileItem
 import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.runtime.StudioRepository
+import com.contentstudio.app.ui.components.StudioFilterChip
+import com.contentstudio.app.ui.components.StudioSkeletonGrid
 import com.contentstudio.app.ui.theme.StudioDangerButton
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioEmptyState
-import com.contentstudio.app.ui.theme.StudioListRow
 import com.contentstudio.app.ui.theme.StudioPrimaryButton
 import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSegmentedControl
@@ -57,6 +60,11 @@ import kotlinx.coroutines.withContext
 
 private val DS = StudioDesignSystem
 
+/**
+ * Galeri dalam proyek (L9): chip Cabang, segmen Hasil Jadi | Bahan Mentah, lalu
+ * grid 2 kolom thumbnail besar tanpa dipotong jadi kotak kecil. Tekan lama
+ * mengaktifkan mode pilih; hapus massal hanya di folder yang sedang dibuka.
+ */
 @Composable
 fun GalleryFolderScreen(
     project: String,
@@ -67,77 +75,28 @@ fun GalleryFolderScreen(
 ) {
     val scope = rememberCoroutineScope()
     val tree by StudioRepository.galleryTree.collectAsState()
-
-    LaunchedEffect(project, branch) {
-        withContext(Dispatchers.IO) { StudioRepository.refreshGallery() }
-    }
-
-    val projectFolder = tree.projects.firstOrNull { it.projectId == project }
-    val branches = projectFolder?.branches.orEmpty()
-
-    if (branch.isBlank() && branches.size > 1) {
-        GalleryBranchList(
-            projectName = projectFolder?.projectName ?: project,
-            branches = branches,
-            onBack = onBack,
-            onOpenBranch = { onOpenBranch(project, it) },
-        )
-        return
-    }
-
-    val branchFolder = branches.firstOrNull { it.branchId == branch }
-        ?: branches.firstOrNull()
-    GalleryBranchFiles(
-        projectName = projectFolder?.projectName ?: project,
-        branch = branchFolder,
-        scope = scope,
-        onBack = onBack,
-        onPreview = onPreview,
-    )
-}
-
-@Composable
-private fun GalleryBranchList(
-    projectName: String,
-    branches: List<GalleryBranchFolder>,
-    onBack: () -> Unit,
-    onOpenBranch: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DS.BgCanvas),
-    ) {
-        StudioTopBar(title = projectName, subtitle = "Pilih cabang", onBack = onBack)
-        StudioRowDivider()
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(branches, key = { it.branchId }) { branch ->
-                StudioListRow(
-                    title = branch.branchName,
-                    subtitle = "${branch.finishedCount} hasil · ${branch.rawCount} bahan",
-                    onClick = { onOpenBranch(branch.branchId) },
-                )
-                StudioRowDivider()
-            }
-        }
-    }
-}
-
-@Composable
-private fun GalleryBranchFiles(
-    projectName: String,
-    branch: GalleryBranchFolder?,
-    scope: kotlinx.coroutines.CoroutineScope,
-    onBack: () -> Unit,
-    onPreview: (String, String, Boolean) -> Unit,
-) {
+    var loaded by remember { mutableStateOf(false) }
     var segment by remember { mutableStateOf(0) }
     var selecting by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val selected = remember { mutableStateListOf<String>() }
     var deleting by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
 
-    val items = if (segment == 0) branch?.finished.orEmpty() else branch?.raw.orEmpty()
+    LaunchedEffect(project, branch) {
+        withContext(Dispatchers.IO) { StudioRepository.refreshGallery() }
+        loaded = true
+    }
+
+    val projectFolder = tree.projects.firstOrNull {
+        it.projectId == project || it.projectName == project
+    }
+    val branches = projectFolder?.branches.orEmpty()
+    val active: GalleryBranchFolder? = remember(branches, branch) {
+        branches.firstOrNull {
+            it.branchId == branch || it.branchName == branch || it.workspace == branch
+        } ?: branches.firstOrNull()
+    }
+    val items = if (segment == 0) active?.finished.orEmpty() else active?.raw.orEmpty()
 
     fun toggle(item: GalleryFileItem) {
         if (selected.contains(item.path)) selected.remove(item.path) else selected.add(item.path)
@@ -149,8 +108,8 @@ private fun GalleryBranchFiles(
             .background(DS.BgCanvas),
     ) {
         StudioTopBar(
-            title = branch?.branchName ?: projectName,
-            subtitle = projectName,
+            title = projectFolder?.projectName ?: project,
+            subtitle = active?.branchName ?: "Galeri",
             onBack = onBack,
             actions = {
                 if (selecting) {
@@ -167,106 +126,75 @@ private fun GalleryBranchFiles(
                             selected.clear()
                         },
                     )
-                } else {
-                    StudioTextAction(
-                        text = "Pilih",
-                        enabled = items.isNotEmpty(),
-                        onClick = { selecting = true },
-                    )
                 }
             },
         )
         StudioRowDivider()
 
-        Box(modifier = Modifier.padding(DS.Space16)) {
+        if (branches.size > 1) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = DS.Space16, vertical = DS.Space8),
+                horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+            ) {
+                items(branches, key = { it.branchId }) { item ->
+                    StudioFilterChip(
+                        label = item.branchName,
+                        selected = item.branchId == active?.branchId,
+                        onClick = {
+                            selected.clear()
+                            selecting = false
+                            onOpenBranch(project, item.branchId)
+                        },
+                    )
+                }
+            }
+        }
+
+        Box(modifier = Modifier.padding(horizontal = DS.Space16, vertical = DS.Space4)) {
             StudioSegmentedControl(
                 options = listOf("Hasil Jadi", "Bahan Mentah"),
                 selectedIndex = segment,
                 onSelect = {
                     segment = it
                     selected.clear()
+                    selecting = false
                 },
             )
         }
 
-        if (items.isEmpty()) {
-            StudioEmptyState(
+        when {
+            !loaded -> StudioSkeletonGrid()
+            items.isEmpty() -> StudioEmptyState(
                 text = "Folder ini masih kosong.",
                 actionLabel = "Muat ulang",
                 onAction = {
-                    scope.launch { withContext(Dispatchers.IO) { StudioRepository.refreshGallery() } }
+                    scope.launch {
+                        withContext(Dispatchers.IO) { StudioRepository.refreshGallery() }
+                    }
                 },
             )
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(DS.Space4),
-                horizontalArrangement = Arrangement.spacedBy(DS.Space4),
-                verticalArrangement = Arrangement.spacedBy(DS.Space4),
+                contentPadding = PaddingValues(DS.Space16),
+                horizontalArrangement = Arrangement.spacedBy(DS.Space12),
+                verticalArrangement = Arrangement.spacedBy(DS.Space12),
             ) {
                 items(items, key = { it.path }) { item ->
-                    val isSelected = selected.contains(item.path)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(DS.ShapeMedia)
-                            .background(DS.BgSurface)
-                            .clickable {
-                                if (selecting) toggle(item)
-                                else onPreview(item.path, item.fullPath, item.type == "video")
-                            },
-                    ) {
-                        if (item.type == "image" || item.thumbUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = LinuxRuntimeManager.getFullMediaUrl(
-                                    item.thumbUrl.ifBlank { item.streamUrl },
-                                ),
-                                contentDescription = item.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (item.type == "video") Icons.Outlined.Movie else Icons.Outlined.PlayCircle,
-                                contentDescription = null,
-                                tint = DS.TextMuted,
-                                modifier = Modifier.align(Alignment.Center).size(DS.IconSize),
-                            )
-                        }
-                        if (selecting) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(DS.Space6)
-                                    .size(DS.SelectionBoxSize)
-                                    .clip(DS.ShapeInner)
-                                    .background(if (isSelected) DS.TextPrimary else DS.BgCanvas)
-                                    .align(Alignment.TopEnd),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = null,
-                                        tint = DS.TextOnLight,
-                                        modifier = Modifier.size(DS.SelectionIconSize),
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = item.name,
-                            style = DS.TypeMeta,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .background(DS.BgCanvas)
-                                .padding(horizontal = DS.Space4, vertical = DS.Space2),
-                        )
-                    }
+                    GalleryTile(
+                        item = item,
+                        selected = selected.contains(item.path),
+                        selecting = selecting,
+                        onClick = {
+                            if (selecting) toggle(item) else
+                                onPreview(item.path, item.fullPath, item.type == "video")
+                        },
+                        onLongClick = {
+                            selecting = true
+                            toggle(item)
+                        },
+                    )
                 }
             }
         }
@@ -274,7 +202,10 @@ private fun GalleryBranchFiles(
 
     if (confirmDelete) {
         StudioSheet(onDismiss = { confirmDelete = false }) {
-            StudioSheetTitle(title = "Hapus ${selected.size} file", subtitle = branch?.branchName.orEmpty())
+            StudioSheetTitle(
+                title = "Hapus ${selected.size} file",
+                subtitle = active?.branchName.orEmpty(),
+            )
             StudioDangerButton(
                 text = if (deleting) "Menghapus" else "Hapus",
                 enabled = !deleting,
@@ -299,5 +230,79 @@ private fun GalleryBranchFiles(
                 onClick = { confirmDelete = false },
             )
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GalleryTile(
+    item: GalleryFileItem,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DS.ShapeCard)
+            .background(if (selected) DS.BgPressed else DS.BgSurface)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(DS.Space6),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(DS.CoverAspect)
+                .clip(DS.ShapeMedia)
+                .background(DS.BgElevated),
+            contentAlignment = Alignment.Center,
+        ) {
+            val thumb = item.thumbUrl.ifBlank { if (item.type == "image") item.streamUrl else "" }
+            if (thumb.isNotBlank()) {
+                AsyncImage(
+                    model = LinuxRuntimeManager.getFullMediaUrl(thumb),
+                    contentDescription = item.name,
+                    // Rasio asli dipertahankan: letterbox, bukan potong kotak kecil.
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = if (item.type == "video") Icons.Outlined.Movie
+                    else Icons.Outlined.PlayCircle,
+                    contentDescription = null,
+                    tint = DS.TextMuted,
+                    modifier = Modifier.size(DS.IconSize),
+                )
+            }
+            if (selecting) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(DS.Space6)
+                        .size(DS.SelectionBoxSize)
+                        .clip(DS.ShapeInner)
+                        .background(if (selected) DS.TextPrimary else DS.BgCanvas),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            tint = DS.TextOnLight,
+                            modifier = Modifier.size(DS.SelectionIconSize),
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = item.name,
+            style = DS.TypeMeta,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = DS.Space6, start = DS.Space2, end = DS.Space2),
+        )
     }
 }

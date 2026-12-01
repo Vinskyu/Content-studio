@@ -75,6 +75,8 @@ fun ProjectChatScreen(
     onOpenStage: (StudioStage) -> Unit,
     onOpenAgentPicker: () -> Unit,
     onOpenApiKeys: () -> Unit = {},
+    embedded: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -151,12 +153,12 @@ fun ProjectChatScreen(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(DS.BgCanvas),
     ) {
-        // Bar atas: kembali, nama proyek, chip tahap.
-        Column(modifier = Modifier.fillMaxWidth().background(DS.BgCanvas)) {
+        // Bar atas milik layar Cabang saat tertanam (L5), jadi tidak digambar ulang.
+        if (!embedded) Column(modifier = Modifier.fillMaxWidth().background(DS.BgCanvas)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

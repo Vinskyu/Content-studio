@@ -130,6 +130,21 @@ data class CallHistoryEntry(
     val reason: String = "",
 )
 
+data class AgentDiagnostic(
+    val id: String,
+    val name: String,
+    val status: String,
+    val ready: Boolean,
+    val models: Int,
+)
+
+data class AgentDiagnostics(
+    val providers: List<AgentDiagnostic> = emptyList(),
+    val chosenReason: String = "",
+    val text: String = "",
+    val error: String? = null,
+)
+
 data class QueueState(
     val message: String = "",
     val waiting: Int = 0,
@@ -490,6 +505,38 @@ object StudioProjectsRepository {
         )
         _agents.value = next
         return next
+    }
+
+    /** K5: status tiap provider + alasan model terpilih, siap disalin. */
+    fun agentDiagnostics(project: String = ""): AgentDiagnostics {
+        val path = if (project.isBlank()) "/api/agent/diagnostics" else
+            "/api/agent/diagnostics?project=" +
+                java.net.URLEncoder.encode(project, "UTF-8")
+        val res = StudioApiClient.getBlocking(path, 40_000)
+        val arr = res.optJSONArray("providers")
+        if (arr == null) {
+            return AgentDiagnostics(
+                error = res.error.ifBlank { "Diagnosa tidak dapat dimuat" },
+            )
+        }
+        val rows = mutableListOf<AgentDiagnostic>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            rows.add(
+                AgentDiagnostic(
+                    id = obj.optString("id"),
+                    name = obj.optString("name", obj.optString("id")),
+                    status = obj.optString("status"),
+                    ready = obj.optBoolean("ready", false),
+                    models = obj.optInt("models", 0),
+                ),
+            )
+        }
+        return AgentDiagnostics(
+            providers = rows,
+            chosenReason = res.optString("chosenReason"),
+            text = res.optString("text"),
+        )
     }
 
     /** 100 panggilan model terakhir; tidak pernah memuat kunci API. */
