@@ -30,7 +30,8 @@ from engine import provider_config as pc
 
 # Urutan tampil di sheet [Agent · Model]. Hanya provider resmi; label diambil
 # dari katalog provider, bukan dari tabel hardcode di sini.
-AGENT_ORDER = ["antigravity", "kilo", "groq", "gemini", "openrouter", "nvidia"]
+AGENT_ORDER = ["antigravity", "kilo", "cloudflare", "cohere",
+               "groq", "gemini", "openrouter", "nvidia"]
 
 # Tugas yang selalu memakai model kuat vs pekerjaan mekanis yang memakai model
 # cepat & murah. Nilainya adalah task_type milik task_router.

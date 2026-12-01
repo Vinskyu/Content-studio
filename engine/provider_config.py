@@ -33,7 +33,8 @@ from engine.runtime import get_root_dir
 
 CONFIG_REL_PATH = os.path.join("config", "providers.json")
 
-DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia", "kilo")
+DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia", "kilo",
+                     "cloudflare", "cohere")
 CLI_PROVIDERS = ("antigravity",)
 PROVIDER_IDS = CLI_PROVIDERS + DIRECT_PROVIDERS
 
@@ -85,6 +86,32 @@ PROVIDER_META: Dict[str, Dict[str, Any]] = {
         "key_optional": True,
         "data_notice_key": "kilo",
     },
+    # Evaluasi M2 (2026-12-01): Workers AI lolos semua syarat\u2014kuota gratis
+    # 10.000 Neuron/hari tanpa kartu kredit, endpoint kompatibel OpenAI, katalog
+    # model @cf, dan data tidak disimpan/dilatihkan (zero data retention).
+    "cloudflare": {
+        "label": "Cloudflare Workers AI",
+        "kind": "direct",
+        "format": "openai",
+        "base_url": "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+        "docs": "https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility",
+        "env_keys": ["CLOUDFLARE_API_TOKEN", "CF_API_TOKEN"],
+        "needs_account_id": True,
+        "account_env": ["CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID"],
+        "key_hint": "ACCOUNT_ID:TOKEN",
+    },
+    # Evaluasi M2 (2026-12-01): trial key Cohere gratis tanpa kartu kredit,
+    # 20 permintaan/menit dan 1.000 panggilan/bulan, API kompatibel OpenAI.
+    "cohere": {
+        "label": "Cohere (trial)",
+        "kind": "direct",
+        "format": "openai",
+        "base_url": "https://api.cohere.ai/compatibility/v1",
+        "models_url": "https://api.cohere.ai/v1/models",
+        "docs": "https://docs.cohere.com/docs/compatibility-api",
+        "env_keys": ["COHERE_API_KEY"],
+        "needs_account_id": False,
+    },
     "nvidia": {
         "label": "NVIDIA NIM",
         "kind": "direct",
@@ -129,11 +156,15 @@ PROVIDER_MODELS: Dict[str, List[Dict[str, Any]]] = {
     "openrouter": [],
     "nvidia": [],
     "kilo": [],
+    "cloudflare": [],
+    "cohere": [],
 }
 
 DEFAULT_FALLBACK_ORDER = [
     "antigravity",
     "kilo",
+    "cloudflare",
+    "cohere",
     "groq",
     "gemini",
     "openrouter",
@@ -219,6 +250,18 @@ def _env_lookup(names: List[str]) -> str:
         pass
     return ""
 
+def _split_account_key(provider: str, raw: str) -> tuple:
+    """Pisahkan `ACCOUNT_ID:TOKEN` untuk provider yang butuh account id."""
+    meta = PROVIDER_META.get(provider) or {}
+    raw = str(raw or "").strip()
+    if not meta.get("needs_account_id"):
+        return "", raw
+    if ":" in raw:
+        account, token = raw.split(":", 1)
+        return account.strip(), token.strip()
+    return _env_lookup(meta.get("account_env") or []), raw
+
+
 def resolve_key(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     provider = (provider or "").lower()
     cfg = config or load_config()
@@ -226,7 +269,20 @@ def resolve_key(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     if meta.get("kind") == "cli":
         return "cli"
     val = str((cfg.get("keys") or {}).get(provider) or "").strip()
-    return val or _env_lookup(meta.get("env_keys") or [])
+    raw = val or _env_lookup(meta.get("env_keys") or [])
+    _, token = _split_account_key(provider, raw)
+    return token
+
+
+def resolve_account_id(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
+    """Account id untuk provider yang endpoint-nya memuat account id."""
+    provider = (provider or "").lower()
+    cfg = config or load_config()
+    raw = str((cfg.get("keys") or {}).get(provider) or "").strip()
+    if not raw:
+        raw = _env_lookup((PROVIDER_META.get(provider) or {}).get("env_keys") or [])
+    account, _ = _split_account_key(provider, raw)
+    return account
 
 def resolve_base_url(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     provider = (provider or "").lower()
@@ -235,7 +291,23 @@ def resolve_base_url(provider: str, config: Optional[Dict[str, Any]] = None) -> 
     override = os.environ.get("CONTENTSTUDIO_BASE_URL_" + provider.upper().replace("-", "_"))
     if override and override.strip():
         return override.strip()
-    return str((PROVIDER_META.get(provider) or {}).get("base_url") or "")
+    base = str((PROVIDER_META.get(provider) or {}).get("base_url") or "")
+    if "{account_id}" in base:
+        account = resolve_account_id(provider, cfg)
+        if account:
+            return base.replace("{account_id}", account)
+    return base
+
+
+def models_endpoint(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
+    """URL daftar model resmi (sebagian provider memakai path berbeda)."""
+    provider = (provider or "").lower()
+    cfg = config or load_config()
+    explicit = str((PROVIDER_META.get(provider) or {}).get("models_url") or "")
+    if explicit:
+        return explicit
+    base = resolve_base_url(provider, cfg).rstrip("/")
+    return f"{base}/models" if base else ""
 
 def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> bool:
     provider = (provider or "").lower()
@@ -247,6 +319,9 @@ def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> boo
     if meta.get("key_optional"):
         return True
     if not resolve_key(provider, cfg):
+        return False
+    # Provider yang endpoint-nya memuat account id wajib punya account id juga.
+    if meta.get("needs_account_id") and not resolve_account_id(provider, cfg):
         return False
     verified = (cfg.get("verified_models") or {}).get(provider)
     if isinstance(verified, list) and len(verified) > 0:
@@ -305,6 +380,9 @@ def list_providers(config: Optional[Dict[str, Any]] = None, include_keys: bool =
             "configured": is_configured(pid, cfg),
             "has_key": bool(key),
             "key_masked": masked,
+            "key_optional": bool(meta.get("key_optional")),
+            "key_hint": str(meta.get("key_hint") or ""),
+            "account_id": resolve_account_id(pid, cfg) if meta.get("needs_account_id") else "",
             "models": models,
         }
         if include_keys:
@@ -416,6 +494,9 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
 
     cfg = load_config()
     key = api_key.strip() if api_key else resolve_key(provider, cfg)
+    if (PROVIDER_META.get(provider) or {}).get("needs_account_id"):
+        # Kunci berbentuk ACCOUNT_ID:TOKEN; header hanya memakai token.
+        _account, key = _split_account_key(provider, key)
 
     if provider == "antigravity":
         models = [dict(m) for m in PROVIDER_MODELS["antigravity"]]
@@ -425,6 +506,12 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
         cfg.setdefault("verified_models", {})[provider] = []
         save_config(cfg)
         return {"ok": False, "error": "API Key kosong"}
+
+    if (PROVIDER_META.get(provider) or {}).get("needs_account_id") \
+            and not _split_account_key(provider, api_key or key)[0]:
+        cfg.setdefault("verified_models", {})[provider] = []
+        save_config(cfg)
+        return {"ok": False, "error": "Account ID belum diisi (format ACCOUNT_ID:TOKEN)"}
 
     try:
         models: List[Dict[str, Any]] = []
@@ -515,6 +602,29 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                 item["pricing"] = {k: pricing.get(k) for k in ("prompt", "completion")}
                 models.append(item)
 
+        elif provider in ("cloudflare", "cohere"):
+            if provider == "cloudflare":
+                account, _token = _split_account_key("cloudflare", api_key or key)
+                url = (f"https://api.cloudflare.com/client/v4/accounts/{account}"
+                       "/ai/v1/models")
+            else:
+                url = models_endpoint(provider, cfg)
+            if not url:
+                raise Exception("Base URL provider kosong")
+            req = urllib.request.Request(
+                url,
+                headers={"Authorization": f"Bearer {key}", "Accept": "application/json",
+                         "User-Agent": "ContentStudio/1"},
+            )
+            with _open(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            from engine import model_discovery as _md
+
+            for m in _md.normalize(provider, data):
+                caps = _caps(multimodal=False, tools=True, reasoning=False, speed="fast")
+                models.append(_model(m["id"], m.get("label") or m["id"], caps,
+                                     m.get("context_window") or 0))
+
         elif provider == "openrouter":
             # 1. Cek autentikasi key
             auth_url = "https://openrouter.ai/api/v1/auth/key"
@@ -530,8 +640,9 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                     raise Exception(f"Autentikasi OpenRouter gagal (HTTP {resp.status})")
 
             # 2. Ambil daftar model free
-            models_url = "https://openrouter.ai/api/v1/models"
-            m_req = urllib.request.Request(models_url, headers={"User-Agent": "ContentStudio/3.8"})
+            models_endpoint_url = "https://openrouter.ai/api/v1/models"
+            m_req = urllib.request.Request(models_endpoint_url,
+                                           headers={"User-Agent": "ContentStudio/3.8"})
             with _open(m_req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             raw_models = data.get("data") or []

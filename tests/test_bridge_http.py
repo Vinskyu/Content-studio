@@ -259,7 +259,8 @@ class BridgeHttpTest(unittest.TestCase):
         status, payload = self.request("GET", "/api/agent/diagnostics")
         self.assertEqual(status, 200, payload)
         ids = {row.get("id") for row in payload.get("providers") or []}
-        self.assertEqual(ids, {"antigravity", "gemini", "groq", "openrouter", "nvidia", "kilo"})
+        self.assertEqual(ids, {"antigravity", "gemini", "groq", "openrouter", "nvidia",
+                               "kilo", "cloudflare", "cohere"})
         for row in payload.get("providers") or []:
             self.assertTrue(row.get("status"), row)
         self.assertTrue(payload.get("text"))

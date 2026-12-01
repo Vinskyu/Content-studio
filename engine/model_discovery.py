@@ -43,6 +43,8 @@ PROVIDER_KIND = {
     "openrouter": "openrouter",
     "nvidia": "openai",
     "kilo": "kilo",
+    "cloudflare": "cloudflare",
+    "cohere": "cohere",
     "antigravity": "cli",
 }
 
@@ -242,8 +244,40 @@ def _normalize_kilo(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _normalize_cloudflare(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Workers AI: katalog @cf/...; endpoint OpenAI memakai `data`, native `result`."""
+    if not isinstance(data.get("data"), list) and isinstance(data.get("result"), list):
+        data = {**data, "data": data.get("result")}
+    return _normalize_openai(data)
+
+
+def _normalize_cohere(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for item in data.get("models") or []:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("name") or item.get("id") or "").strip()
+        if not mid:
+            continue
+        endpoints = [str(e).lower() for e in (item.get("endpoints") or [])]
+        if endpoints and "chat" not in endpoints:
+            continue
+        out.append({
+            "id": mid,
+            "label": str(item.get("name") or mid),
+            "context_window": item.get("context_length") or 0,
+            "capabilities": {"multimodal": False, "tools": True, "reasoning": False, "speed": "fast"},
+            "free": True,
+        })
+    return out
+
+
 def normalize(provider: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
     kind = PROVIDER_KIND.get((provider or "").lower(), "openai")
+    if kind == "cloudflare":
+        return _normalize_cloudflare(data)
+    if kind == "cohere":
+        return _normalize_cohere(data)
     if kind == "gemini":
         return _normalize_gemini(data)
     if kind == "openrouter":
@@ -283,6 +317,14 @@ def _models_url(provider: str, key: str, base_url: str) -> str:
     if provider == "gemini":
         base = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
         return f"{base}/models?key={key}"
+    try:
+        from engine import provider_config as pc
+
+        explicit = str((pc.PROVIDER_META.get(provider) or {}).get("models_url") or "")
+        if explicit:
+            return explicit
+    except Exception:
+        pass
     base = (base_url or "").rstrip("/")
     return f"{base}/models"
 

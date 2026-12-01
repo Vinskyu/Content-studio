@@ -172,6 +172,10 @@ def classify(provider: str, model: str, entry: Optional[Dict[str, Any]] = None,
 
     if rule == "never_free":
         return UNPROVEN
+    if rule == "provider_quota":
+        # Seluruh katalog provider ini dilayani dari kuota gratis (bukan harga 0
+        # per model). Kuota habis ditangani gerbang kuota, bukan label ini.
+        return FREE
     if rule == "id_suffix_or_zero_price":
         if mid.lower().endswith(str(access["free_suffix"]).lower()):
             return FREE
