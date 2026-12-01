@@ -2,6 +2,7 @@ package com.contentstudio.app.ui.screens
 
 import android.content.Intent
 import android.widget.MediaController
+import androidx.compose.foundation.ExperimentalFoundationApi
 import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -55,6 +56,7 @@ private val DS = StudioDesignSystem
  * cubit untuk zoom gambar, kontrol pemutar video, dan aksi Simpan/Bagikan/Hapus
  * di bar bawah tipis.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PreviewScreen(
     workspace: String,
