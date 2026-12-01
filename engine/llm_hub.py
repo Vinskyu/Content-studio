@@ -867,6 +867,15 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
                    workspace: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     provider = (provider or "auto").lower()
     usage_summary = ut.summary()
+    if provider != "auto":
+        # Model terpilih bisa hilang setelah daftar /models disegarkan: kembali
+        # ke Auto dengan satu kalimat pemberitahuan, bukan galat.
+        from engine import model_discovery as md
+
+        selection = md.resolve_selection(cfg, provider, model or "")
+        if selection.get("notice"):
+            _emit_think(selection["notice"])
+            provider, model = "auto", None
     if provider == "auto":
         profile = tr.classify_task(user_prompt, attachments,
                                    {"active_project": workspace, "aspect_ratio": cfg.get("active_model")})
@@ -1017,6 +1026,12 @@ def run_agent_turn(
     used_provider = used.get("provider") or route.get("provider") or ""
     used_model = used.get("model") or route.get("model") or ""
     ut.record_usage(used_provider, used_model, tokens=tokens, requests=1)
+    # Model dianggap siap setelah pemakaian nyata pertama.
+    try:
+        from engine import model_discovery as md
+        md.mark_ready(used_provider, used_model)
+    except Exception:
+        pass
 
     visual_summaries: Dict[str, str] = {}
     if attachments and result.get("multimodal"):

@@ -422,6 +422,12 @@ object StudioProjectsRepository {
         return next
     }
 
+    /** Tombol Segarkan di sheet Agent · Model: ambil ulang daftar /models. */
+    fun refreshModels(): String {
+        val res = StudioApiClient.postBlocking("/api/models/refresh", JSONObject(), 120_000)
+        return if (res.isOk) "" else res.error.ifBlank { "Daftar model gagal disegarkan" }
+    }
+
     fun loadAgentSelection(project: String): Pair<String, String> {
         val res = StudioApiClient.getBlocking("/api/projects/$project/agent")
         val sel = res.optJSONObject("selection") ?: return "auto" to ""

@@ -36,3 +36,9 @@ scratch/
 
 # User config & keys
 config/providers.json
+
+# Data runtime Agent Hub (tidak boleh ikut commit maupun paket studio-core)
+config/models_cache.json
+config/quota_state.json
+config/queue.json
+config/call_history.json

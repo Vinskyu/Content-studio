@@ -24,6 +24,8 @@ if _ROOT_DIR not in sys.path:
 import json
 import re
 
+from engine import model_policy
+
 # Urutan tampil di sheet [Agent · Model]. Hanya provider resmi; label diambil
 # dari katalog provider, bukan dari tabel hardcode di sini.
 AGENT_ORDER = ["antigravity", "groq", "gemini", "openrouter"]
@@ -103,6 +105,8 @@ def build_agents(catalog, usage=None):
                 "id": mid,
                 "label": str(m.get("label") or mid),
                 "capabilities": m.get("capabilities") or {},
+                # Tier dari pola kebijakan; Auto hanya memilih model bertier.
+                "tier": m.get("tier") or model_policy.tier_for_model(mid),
             })
         configured = bool(provider.get("configured"))
         kind = str(provider.get("kind") or "")
@@ -394,10 +398,36 @@ def reported_model(result):
     return str(result.get("model") or meta_model or "").strip()
 
 
+_stale_refreshed = False
+
+
+def _refresh_stale_caches() -> None:
+    """Segarkan daftar model sekali per proses bila cache sudah kedaluwarsa."""
+    global _stale_refreshed
+    if _stale_refreshed:
+        return
+    _stale_refreshed = True
+    try:
+        from engine import model_discovery as md
+        from engine import provider_config as pc
+
+        cfg = pc.load_config()
+        for provider in pc.PROVIDER_IDS:
+            if provider in pc.CLI_PROVIDERS:
+                continue
+            if not pc.resolve_key(provider, cfg):
+                continue
+            if md.cache_stale(provider):
+                md.refresh(provider, cfg)
+    except Exception:
+        return
+
+
 def catalog_payload():
     from engine import provider_config as pc
     from engine import usage_tracker as ut
 
+    _refresh_stale_caches()
     try:
         catalog = pc.catalog()
     except Exception:

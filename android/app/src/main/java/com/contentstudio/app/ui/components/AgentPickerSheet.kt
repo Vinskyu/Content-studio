@@ -47,6 +47,8 @@ fun AgentPickerSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var selectedAgent by remember { mutableStateOf(ChatController.hubProvider.value) }
     var selectedModel by remember { mutableStateOf(ChatController.hubModel.value) }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshError by remember { mutableStateOf("") }
 
     LaunchedEffect(project) {
         val state = withContext(Dispatchers.IO) { StudioProjectsRepository.refreshAgents() }
@@ -76,6 +78,26 @@ fun AgentPickerSheet(
 
     StudioSheet(onDismiss = onDismiss) {
         StudioSheetTitle(title = "Agent · Model", subtitle = "Auto memakai model kuat untuk Brief & naskah")
+        StudioTextAction(
+            text = if (refreshing) "Menyegarkan..." else "Segarkan daftar model",
+            enabled = !refreshing,
+            onClick = {
+                refreshing = true
+                refreshError = ""
+                kotlinx.coroutines.MainScope().launch(Dispatchers.IO) {
+                    val message = StudioProjectsRepository.refreshModels()
+                    val state = StudioProjectsRepository.refreshAgents()
+                    withContext(Dispatchers.Main) {
+                        agents = state.agents
+                        if (message.isNotBlank()) refreshError = message
+                        refreshing = false
+                    }
+                }
+            },
+        )
+        if (refreshError.isNotBlank()) {
+            Text(text = refreshError, style = DS.TypeMeta, color = DS.TextMuted)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()

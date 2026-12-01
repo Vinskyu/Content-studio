@@ -5396,7 +5396,13 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && pathname === '/api/models/refresh') {
     try {
       const result = await runStudioPython(['engine/usage_tracker.py', 'refresh'], 90000);
-      return sendJson(res, 200, { status: 'ok', ...result });
+      let modelsRefresh = null;
+      try {
+        modelsRefresh = await runStudioPython(['engine/model_discovery.py', 'refresh-all'], 120000);
+      } catch (err) {
+        modelsRefresh = { status: 'error', error: err.message || 'Daftar model gagal disegarkan' };
+      }
+      return sendJson(res, 200, { status: 'ok', ...result, models_refresh: modelsRefresh });
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message });
     }

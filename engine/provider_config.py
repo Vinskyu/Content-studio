@@ -556,6 +556,15 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
         # Urutkan berdasarkan id/label
         models.sort(key=lambda x: x.get("label", ""))
 
+        # Saring model teks/chat + beri tier dari kebijakan, lalu simpan ke
+        # cache penemuan model agar Auto hanya memakai model bertier.
+        try:
+            from engine import model_discovery as _md
+            models = _md.prepare_models(provider, models)
+            _md.remember_live_models(provider, models)
+        except Exception:
+            pass
+
         # Simpan verified_models ke config
         cfg.setdefault("verified_models", {})[provider] = models
         if api_key:
