@@ -219,6 +219,52 @@ class BridgeHttpTest(unittest.TestCase):
 
     # ── Brief otomatis saat tidak ada agen siap (I1) ──────────────────────
 
+    # ── K4/K6: chat tidak menunggu tanpa sebab ────────────────────────────
+
+    def stream_chat(self, message, timeout=40):
+        url = f"http://127.0.0.1:{self.port}/chat"
+        data = json.dumps({"message": message, "workspace": WORKSPACE}).encode()
+        req = urllib.request.Request(url, data=data, method="POST")
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode()
+        events = []
+        for line in raw.splitlines():
+            if not line.startswith("data: "):
+                continue
+            try:
+                events.append(json.loads(line[6:]))
+            except ValueError:
+                continue
+        return events
+
+    def test_chat_without_ready_agent_answers_in_seconds_with_action(self):
+        started = time.time()
+        events = self.stream_chat("Tes")
+        elapsed = time.time() - started
+        self.assertLess(elapsed, 20, "penyiapan agen wajib berbatas 20 detik")
+        steps = [e.get("step") for e in events if e.get("type") == "status"]
+        self.assertIn("Memeriksa login Antigravity", steps)
+        self.assertIn("Memeriksa kunci API", steps)
+        errors = [e for e in events if e.get("type") == "error"]
+        self.assertTrue(errors, events)
+        self.assertEqual(errors[-1].get("action"), "open_api_keys")
+        self.assertTrue(errors[-1].get("text"))
+        # Tidak ada yang masuk antrean menunggu.
+        status, queue = self.request("GET", "/api/agent/queue")
+        self.assertEqual(status, 200)
+        self.assertEqual(queue.get("waiting"), 0)
+
+    def test_agent_diagnostics_lists_every_provider(self):
+        status, payload = self.request("GET", "/api/agent/diagnostics")
+        self.assertEqual(status, 200, payload)
+        ids = {row.get("id") for row in payload.get("providers") or []}
+        self.assertEqual(ids, {"antigravity", "gemini", "groq", "openrouter", "nvidia"})
+        for row in payload.get("providers") or []:
+            self.assertTrue(row.get("status"), row)
+        self.assertTrue(payload.get("text"))
+        self.assertIn("Model terpilih", payload["text"])
+
     def test_idea_brief_falls_back_to_automatic_draft(self):
         status, payload = self.request(
             "POST", "/api/ideas/brief", {"idea": "Tips memilih kopi untuk pemula", "niche": "kopi"}

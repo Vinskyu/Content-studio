@@ -3357,8 +3357,6 @@ async function handleHubChat(req, res, body, userMsg) {
     emit({ type: 'status', kind, text: label, step, detail });
   }
 
-  emitStatus('Menyiapkan Agent Hub');
-
   const heartbeatTimer = setInterval(() => {
     if (!res.writableEnded) {
       try { res.write(': keep-alive\n\n'); } catch (_) {}
@@ -3367,6 +3365,44 @@ async function handleHubChat(req, res, body, userMsg) {
   if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
 
   const activeWorkspace = session.workspace || st.active_workspace || '';
+
+  // K4: langkah nyata dengan batas 20 detik, bukan progres berputar tanpa makna.
+  emitStatus('Memeriksa login Antigravity');
+  let agentsPayload = null;
+  try {
+    const prepArgs = ['engine/agent_hub.py', 'agents'];
+    if (activeWorkspace) prepArgs.push('--workspace', path.basename(activeWorkspace));
+    agentsPayload = await runStudioPython(prepArgs, 20000);
+  } catch (_) {
+    agentsPayload = null;
+  }
+  emitStatus('Memeriksa kunci API');
+  const agentList = (agentsPayload && Array.isArray(agentsPayload.agents))
+    ? agentsPayload.agents
+    : null;
+  if (agentList) {
+    const readyAgents = agentList.filter((a) => a && a.ready);
+    if (readyAgents.length === 0) {
+      const antigravity = agentList.find((a) => a && a.id === 'antigravity');
+      const keyed = agentList.filter((a) => a && a.configured && a.id !== 'antigravity');
+      const noCredentials = !(antigravity && antigravity.ready) && keyed.length === 0;
+      const text = noCredentials
+        ? 'Belum ada agen siap: Antigravity belum login dan belum ada kunci API.'
+        : 'Belum ada agen siap: kunci tersimpan tetapi daftar modelnya kosong.';
+      const actionLabel = 'Buka API Keys';
+      emit({
+        type: 'error', text, cause: noCredentials ? 'no_credentials' : 'empty_models',
+        action: 'open_api_keys', actionLabel,
+      });
+      emitStatus(`${text} ${actionLabel}`, '', 'error');
+      session.messages.push({ role: 'assistant', content: text, timestamp: Date.now() });
+      session.updated_at = Date.now();
+      saveSession(session);
+      clearInterval(heartbeatTimer);
+      if (!res.writableEnded) res.end();
+      return;
+    }
+  }
   const args = ['engine/operator.py', '--hub-chat', userMsg, '--mode', chatMode,
     '--provider', provider || 'auto', '--session-id', session.id];
   if (model) args.push('--model', model);
@@ -4846,6 +4882,20 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, payload);
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal memuat Agent Hub', agents: [] });
+    }
+  }
+
+  // K5: status tiap provider + alasan model terpilih, siap disalin.
+  if (req.method === 'GET' && pathname === '/api/agent/diagnostics') {
+    try {
+      const projectArg = String(urlObj.searchParams.get('project') || '').trim();
+      const args = ['engine/agent_hub.py', 'diagnostics'];
+      if (projectArg) args.push('--workspace', path.basename(projectArg));
+      const payload = await runStudioPython(args, 30000);
+      return sendJson(res, 200, payload);
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal memuat diagnosa',
+        providers: [], text: '' });
     }
   }
 

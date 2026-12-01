@@ -118,13 +118,24 @@ def build_agents(catalog, usage=None):
             })
         configured = bool(provider.get("configured"))
         kind = str(provider.get("kind") or "")
+        # Provider CLI butuh login nyata: tanpa biner/CLI ia "belum login",
+        # bukan "siap", supaya chat tidak masuk antrean tanpa sebab.
+        logged_in = True
+        if pid == "antigravity":
+            try:
+                from engine import llm_hub as _llm
+
+                logged_in = _llm.antigravity_ready()
+            except Exception:
+                logged_in = True
         # Provider tanpa konfigurasi tidak punya kuota nyata: jangan tampilkan
         # angka dasar dari usage_tracker sebagai sisa kuota.
         quota = _quota_for(usage, pid) if configured else {}
         exhausted = str(quota.get("status") or "").lower() == "exhausted"
         # Provider CLI (antigravity) tetap siap walau katalog model kosong,
         # tetapi kuota habis selalu membuat agen tidak siap.
-        ready = bool(configured and (models or kind == "cli") and not exhausted)
+        ready = bool(configured and logged_in and (models or kind == "cli")
+                     and not exhausted)
         agents.append({
             "id": pid,
             "name": label,
@@ -132,6 +143,7 @@ def build_agents(catalog, usage=None):
             "kind": kind,
             "ready": ready,
             "configured": configured,
+            "loggedIn": logged_in,
             "models": models,
             "quota": {
                 "status": str(quota.get("status") or ("ok" if configured else "unconfigured")),
@@ -534,6 +546,76 @@ def test_model(provider, model=""):
         }
 
 
+def _status_label(agent):
+    """Status satu baris untuk layar Pengaturan -> Agen (K5)."""
+    quota = agent.get("quota") or {}
+    if str(quota.get("status") or "").lower() == "exhausted":
+        reset = quota.get("resetAt") or ""
+        return f"limit sampai {reset}" if reset else "limit tercapai"
+    if not agent.get("configured"):
+        return "tanpa kunci"
+    if not agent.get("ready"):
+        if str(agent.get("kind") or "") == "cli":
+            return "belum login"
+        return "kumpulan model kosong"
+    return "siap"
+
+
+def diagnostics(selection=None):
+    """Status tiap provider + alasan model terpilih, untuk disalin pengguna."""
+    import time as _time
+
+    from engine import quota_governor as qg
+
+    payload = catalog_payload(selection)
+    rows = []
+    for agent in payload.get("agents") or []:
+        pid = str(agent.get("id") or "")
+        cooldown = 0
+        try:
+            cooldown = qg.cooldown_remaining(pid)
+        except Exception:
+            cooldown = 0
+        quota = dict(agent.get("quota") or {})
+        if cooldown > 0:
+            quota["status"] = "exhausted"
+            quota["resetAt"] = _time.strftime("%H.%M", _time.localtime(_time.time() + cooldown))
+        row = {
+            "id": pid,
+            "name": agent.get("name") or pid,
+            "kind": agent.get("kind") or "",
+            "ready": bool(agent.get("ready")),
+            "models": len(agent.get("models") or []),
+            "configured": bool(agent.get("configured")),
+            "cooldownSeconds": cooldown,
+            "status": "",
+        }
+        row["status"] = _status_label({**agent, "quota": quota})
+        rows.append(row)
+
+    chosen = resolve_for_task("fast_chat", payload.get("agents") or [])
+    reason = ""
+    if chosen:
+        reason = (f"{chosen.get('agent')}/{chosen.get('model')} untuk tugas cepat "
+                  f"(tier {chosen.get('kind')}, urutan: Antigravity lalu provider berkunci)")
+    else:
+        reason = "Belum ada agen siap; Auto tidak bisa memilih model."
+
+    lines = ["Diagnosa Agen ContentStudio"]
+    for row in rows:
+        lines.append(f"- {row['name']} ({row['id']}): {row['status']} - {row['models']} model")
+    lines.append(f"Model terpilih: {reason}")
+    lines.append(f"Auto gratis: {'aktif' if payload.get('autoFree') else 'nonaktif'}")
+    return {
+        "status": "ok",
+        "providers": rows,
+        "chosen": chosen or {},
+        "chosenReason": reason,
+        "autoFree": bool(payload.get("autoFree")),
+        "text": "\n".join(lines),
+    }
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -548,6 +630,18 @@ def main(argv=None):
                 except Exception:
                     selection = None
         print(json.dumps(catalog_payload(selection), ensure_ascii=False))
+        return 0
+    if argv and argv[0] == "diagnostics":
+        selection = None
+        for i, arg in enumerate(argv):
+            if arg == "--workspace" and i + 1 < len(argv):
+                try:
+                    from engine import project_prefs
+
+                    selection = project_prefs.options(argv[i + 1])
+                except Exception:
+                    selection = None
+        print(json.dumps(diagnostics(selection), ensure_ascii=False))
         return 0
     if argv and argv[0] == "test-model":
         provider = ""
