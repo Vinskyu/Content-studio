@@ -1011,10 +1011,12 @@ def _compact_handoff(handoff: Dict[str, Any], task_type: str,
 
 
 def _tiered_catalog(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Katalog untuk Auto: hanya model bertier dari pola kebijakan.
+    """Katalog untuk Auto, lengkap dengan tier dari pola kebijakan.
 
-    Model tanpa tier tetap tersedia untuk pilihan manual, tetapi tidak boleh
-    dipilih Auto. Provider CLI tanpa daftar model tetap dipertahankan.
+    Model tanpa tier tetap dibawa (bertanda None) karena aturan anti-kosong M3:
+    bila tidak ada kandidat bertier tetapi ada provider siap, model terbaik
+    provider itu dipakai dengan label "belum diklasifikasi". Pemilihan antara
+    kandidat bertier dan tidak bertier dilakukan di `_free_candidates`.
     """
     catalog = pc.catalog(cfg)
     providers = catalog.get("providers") or []
@@ -1024,10 +1026,7 @@ def _tiered_catalog(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(provider_row, dict):
             continue
         is_cli = str(provider_row.get("kind") or "") == "cli"
-        models = [m for m in provider_row.get("models") or []
-                  if isinstance(m, dict)
-                  and (is_cli or m.get("tier")
-                       or model_policy.tier_for_model(str(m.get("id") or "")))]
+        models = [m for m in provider_row.get("models") or [] if isinstance(m, dict)]
         if models or is_cli:
             filtered.append({**provider_row, "models": models})
     if not filtered:
@@ -1097,20 +1096,60 @@ PROBE_PROMPT = ('Balas hanya satu baris JSON tanpa penjelasan: '
                 '{"n": <hasil dari 17 + 25>}')
 
 
+def _candidate_latency_ms(provider: str, model: str) -> float:
+    """Latensi terukur dari ledger; bila belum ada, nilai awal dari kebijakan."""
+    stats = model_ledger.latency(provider, model)
+    if stats["samples"] > 0 and stats["latency_ms"] > 0:
+        return float(stats["latency_ms"])
+    return model_policy.initial_latency_ms(provider)
+
+
+def _order_candidates(pool: List[Dict[str, Any]], task_kind: str) -> List[Dict[str, Any]]:
+    """Urutan menurut jenis tugas (M3).
+
+    Berat: kualitas dulu \u2014 Antigravity paling depan, lalu model kuat gratis
+    lain, tercepat di antara yang sederajat.
+    Ringan: kecepatan dulu \u2014 model cepat terukur terendah, Antigravity
+    sebagai cadangan terakhir.
+    """
+    rules = model_policy.routing()
+    heavy = task_kind == "heavy"
+    wanted_tier = rules["heavy_tier"] if heavy else rules["light_tier"]
+    first = rules["heavy_first"] if heavy else []
+    last = [] if heavy else rules["light_last"]
+
+    def sort_key(cand: Dict[str, Any]):
+        pid = str(cand.get("provider") or "")
+        return (
+            0 if pid in first else 1,
+            1 if (pid in last and pid not in first) else 0,
+            0 if cand.get("tier") == wanted_tier else 1,
+            _candidate_latency_ms(pid, str(cand.get("model") or "")),
+            0 if cand.get("proven") else 1,
+            0 if qg.is_available(pid) else 1,
+            str(cand.get("model")),
+        )
+
+    return sorted(pool, key=sort_key)
+
+
 def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
                      conversation_id: str = "") -> List[Dict[str, Any]]:
     """Kumpulan model gratis lintas provider untuk mode Auto gratis.
 
     Model berbayar, belum terbukti gratis, pernah ditagih akun ini, atau
-    bertanda perlu dicurigai tidak pernah masuk. Yang gratis terbukti didahulukan.
+    bertanda perlu dicurigai tidak pernah masuk. Model tanpa tier hanya dipakai
+    bila tidak ada satu pun kandidat bertier (aturan anti-kosong) dan diberi
+    label "belum diklasifikasi".
     """
     catalog = _tiered_catalog(cfg)
     rows = catalog.get("providers") or []
     if isinstance(rows, dict):
         rows = [dict(v, id=k) for k, v in rows.items()]
     task_type = profile.get("task_type") or "fast_chat"
-    wanted = "strong" if model_policy.task_kind(task_type) == "heavy" else "fast"
-    pool: List[Dict[str, Any]] = []
+    kind = model_policy.task_kind(task_type)
+    tiered: List[Dict[str, Any]] = []
+    unclassified: List[Dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -1126,33 +1165,28 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
             if not mid or not model_ledger.auto_eligible(pid, mid, item):
                 continue
             tier = item.get("tier") or model_policy.tier_for_model(mid)
-            if not tier:
-                # Provider CLI (Antigravity) memakai model "default" yang tidak
-                # punya nama bertier. Ia tetap kandidat dan dianggap cocok
-                # dengan tugas apa pun; yang menolaknya hanya status kuota.
-                if pid in pc.CLI_PROVIDERS:
-                    tier = wanted
-                else:
-                    continue
+            if not tier and pid in pc.CLI_PROVIDERS:
+                # Model CLI "default" tidak punya nama bertier tetapi selalu
+                # boleh dipakai untuk tugas apa pun.
+                tier = model_policy.routing()["heavy_tier"] if kind == "heavy" else "fast"
             row_state = model_ledger.status(pid, mid)
-            pool.append({
+            candidate = {
                 "provider": pid,
                 "provider_label": row.get("label") or pid,
                 "model": mid,
                 "model_label": item.get("label") or mid,
-                "tier": tier,
+                "tier": tier or "unclassified",
+                "tierLabel": "" if tier else model_policy.routing()["unclassified_label"],
+                "unclassified": not tier,
                 "kind": row.get("kind") or "direct",
                 "proven": bool(row_state["proven_free"]),
                 "task_type": task_type,
-            })
-    # Antigravity (login/CLI lokal) selalu dicoba lebih dulu bila siap: tanpa
-    # syarat "terbukti gratis", tanpa penantian kuota. Provider lain tambahan.
-    pool.sort(key=lambda c: (0 if c.get("provider") in pc.CLI_PROVIDERS else 1,
-                             0 if c.get("proven") else 1,
-                             0 if c.get("tier") == wanted else 1,
-                             0 if qg.is_available(c.get("provider") or "") else 1,
-                             str(c.get("model"))))
-    return qg.prepare_candidates(pool, task_type, conversation_id)
+            }
+            (tiered if tier else unclassified).append(candidate)
+    # Anti-kosong: selama ada provider siap, Auto tidak boleh kosong.
+    pool = tiered or unclassified
+    ordered = _order_candidates(pool, kind)
+    return qg.prepare_candidates(ordered, task_type, conversation_id)
 
 
 def antigravity_ready() -> bool:
@@ -1404,22 +1438,37 @@ def run_agent_turn(
     def _invoke(cand: Dict[str, Any]) -> Dict[str, Any]:
         pid = str(cand.get("provider") or "")
         mid = str(cand.get("model") or "")
-        handoff = cm.build_handoff_payload(
-            session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
-        )
-        if pid in pc.CLI_PROVIDERS:
-            return run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt,
-                                 str(cand.get("thinking") or effort),
-                                 timeout=max(30, int(timeout)))
-        compacted = _compact_handoff(handoff, profile.get("task_type") or "fast_chat")
-        level = str(cand.get("thinking") or "")
-        budget = model_policy.thinking_token_budget(level) if level else 0
-        tokens_cap = int(compacted.get("max_tokens") or 4096) + int(budget)
-        factor = model_policy.thinking_latency_factor(level) if level else 1.0
-        call_timeout = min(float(timeout) * float(factor), float(timeout) * 2.0)
-        return direct_chat(pid, mid, compacted, user_prompt, attachments, effort,
-                           max_tokens=tokens_cap, on_delta=on_delta, cfg=cfg,
-                           timeout=call_timeout, thinking=level)
+        call_started = time.time()
+        try:
+            handoff = cm.build_handoff_payload(
+                session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
+            )
+            if pid in pc.CLI_PROVIDERS:
+                result = run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt,
+                                       str(cand.get("thinking") or effort),
+                                       timeout=max(30, int(timeout)))
+            else:
+                compacted = _compact_handoff(handoff, profile.get("task_type") or "fast_chat")
+                level = str(cand.get("thinking") or "")
+                budget = model_policy.thinking_token_budget(level) if level else 0
+                tokens_cap = int(compacted.get("max_tokens") or 4096) + int(budget)
+                factor = model_policy.thinking_latency_factor(level) if level else 1.0
+                call_timeout = min(float(timeout) * float(factor), float(timeout) * 2.0)
+                result = direct_chat(pid, mid, compacted, user_prompt, attachments, effort,
+                                     max_tokens=tokens_cap, on_delta=on_delta, cfg=cfg,
+                                     timeout=call_timeout, thinking=level)
+        except Exception:
+            # Latensi kegagalan tetap tercatat: urutan berikutnya memakai data nyata.
+            try:
+                model_ledger.record_latency(pid, mid, time.time() - call_started, ok=False)
+            except Exception:
+                pass
+            raise
+        try:
+            model_ledger.record_latency(pid, mid, time.time() - call_started, ok=True)
+        except Exception:
+            pass
+        return result
 
     from engine import request_queue as rq
 
@@ -1612,6 +1661,17 @@ def run_agent_turn(
     reported_model = str(result.get("reported_model") or "")
     serving_provider = str(result.get("serving_provider") or "")
     model_mismatch = bool(reported_model and used_model and reported_model != used_model)
+    # Satu ketukan "Ulangi dengan model lain": kandidat siap berikutnya yang
+    # berbeda provider/model. Tidak pernah dijalankan otomatis.
+    retry_other: Dict[str, str] = {}
+    for cand in candidates:
+        if (str(cand.get("provider") or ""), str(cand.get("model") or "")) != \
+                (used_provider, used_model):
+            retry_other = {"provider": str(cand.get("provider") or ""),
+                           "model": str(cand.get("model") or ""),
+                           "label": str(cand.get("model_label") or cand.get("model") or "")}
+            break
+    head_unclassified = bool(candidates and candidates[0].get("unclassified"))
     if model_mismatch:
         _emit_think(f"Perhatian: provider melaporkan model {reported_model}, "
                     f"bukan {used_model} yang diminta.")
@@ -1648,6 +1708,9 @@ def run_agent_turn(
         "servingProvider": serving_provider,
         "modelMismatch": model_mismatch,
         "dataNotice": model_policy.data_notice(used_provider),
+        "taskKind": model_policy.task_kind(task_type),
+        "unclassified": head_unclassified,
+        "retryOther": retry_other,
         "probeNotice": probe_notice,
         "notice": "; ".join(filter(None, [
             _outcome_notice(switched_from, used_provider,

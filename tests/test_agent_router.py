@@ -79,7 +79,8 @@ class AgentRouterTest(unittest.TestCase):
     def test_agent_models_come_only_from_live_catalog(self):
         agents = agent_hub.build_agents(CATALOG, {"providers": {}})
         ids = [a["id"] for a in agents]
-        self.assertEqual(ids, ["antigravity", "groq", "gemini", "openrouter", "nvidia"])
+        self.assertEqual(ids, ["antigravity", "kilo", "cloudflare", "cohere",
+                               "groq", "gemini", "openrouter", "nvidia"])
         gemini = next(a for a in agents if a["id"] == "gemini")
         self.assertEqual([m["id"] for m in gemini["models"]], ["gemini-live-kuat"])
         self.assertTrue(gemini["ready"])

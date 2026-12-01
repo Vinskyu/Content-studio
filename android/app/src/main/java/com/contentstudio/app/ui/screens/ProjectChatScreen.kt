@@ -299,18 +299,34 @@ fun ProjectChatScreen(
                                                 color = DS.AccentDanger,
                                             )
                                         }
-                                        StudioTextAction(
-                                            text = "Ulangi dengan model besar",
-                                            onClick = {
-                                                val lastUser = messages.lastOrNull { it.isUser }?.text ?: return@StudioTextAction
-                                                val strong = StudioProjectsRepository.agents.value.strongestReady()
-                                                if (strong != null) {
-                                                    ChatController.setHubSelection(strong.first.id, strong.second.id)
-                                                    StudioProjectsRepository.saveAgentSelection(project, strong.first.id, strong.second.id)
-                                                }
-                                                ChatController.sendMessage(lastUser, branch)
-                                            },
-                                        )
+                                        // M3: satu ketukan memakai model lain yang siap, tidak otomatis.
+                                        if (meta.retryProvider.isNotBlank() && meta.retryModel.isNotBlank()) {
+                                            StudioTextAction(
+                                                text = "Ulangi dengan model lain",
+                                                onClick = {
+                                                    val lastUser = messages.lastOrNull { it.isUser }?.text
+                                                        ?: return@StudioTextAction
+                                                    ChatController.retryWithOtherModel(
+                                                        lastUser,
+                                                        branch,
+                                                        meta.retryProvider,
+                                                        meta.retryModel,
+                                                    )
+                                                    StudioProjectsRepository.saveAgentSelection(
+                                                        project,
+                                                        meta.retryProvider,
+                                                        meta.retryModel,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                        if (meta.unclassified) {
+                                            Text(
+                                                text = "Model belum diklasifikasi — tidak ada model bertier dari provider siap.",
+                                                style = DS.TypeMeta,
+                                                color = DS.TextMuted,
+                                            )
+                                        }
                                     }
                                 }
                             }

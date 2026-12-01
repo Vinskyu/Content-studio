@@ -3412,6 +3412,8 @@ async function handleHubChat(req, res, body, userMsg) {
     '--provider', provider || 'auto', '--session-id', session.id];
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
+  // "Ulangi dengan model lain": pakai model yang diminta walau Auto gratis aktif.
+  if (body.forceManual) args.push('--force-manual');
   if (activeWorkspace) args.push('--workspace', activeWorkspace);
   for (const file of attachments) args.push('--file', file);
 

@@ -135,6 +135,42 @@ def mark_paid_for_account(provider: str, model: str, message: str = "") -> bool:
         return save(state)
 
 
+def record_latency(provider: str, model: str, seconds: float, ok: bool = True) -> bool:
+    """Catat latensi terukur (rata-rata bergerak) dan keberhasilan panggilan.
+
+    Nilai awal bila belum ada pengukuran diambil dari tabel kebijakan
+    `routing.initial_latency_ms`, bukan angka di kode.
+    """
+    alpha = float(model_policy.routing()["latency_ewma_alpha"])
+    measured = max(0, int(float(seconds or 0) * 1000))
+    with _LOCK:
+        state = load()
+        row = _entry(state, provider, model)
+        previous = int(row.get("latency_ms") or 0)
+        row["latency_ms"] = measured if not previous else int(
+            alpha * measured + (1.0 - alpha) * previous)
+        row["samples"] = int(row.get("samples") or 0) + 1
+        key = "ok" if ok else "fail"
+        row[key] = int(row.get(key) or 0) + 1
+        row["updated_at"] = int(time.time())
+        return save(state)
+
+
+def latency(provider: str, model: str) -> Dict[str, Any]:
+    """Latensi terukur terakhir (ms) dan tingkat keberhasilan."""
+    with _LOCK:
+        row = (load().get("models") or {}).get(_key(provider, model)) or {}
+    samples = int(row.get("samples") or 0)
+    ok = int(row.get("ok") or 0)
+    fail = int(row.get("fail") or 0)
+    total = ok + fail
+    return {
+        "latency_ms": int(row.get("latency_ms") or 0),
+        "samples": samples,
+        "success_rate": (ok / total) if total else 0.0,
+    }
+
+
 def mark_checked(provider: str, model: str, reported: str = "") -> bool:
     with _LOCK:
         state = load()

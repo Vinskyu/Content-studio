@@ -764,7 +764,10 @@ def prepare_candidates(candidates: List[Dict[str, Any]], task_type: str,
         if provider in seen_providers:
             continue
         seen_providers.add(provider)
-        prepared.append({
+        # Salin seluruh kandidat: penanda tambahan (mis. `unclassified` dari
+        # aturan anti-kosong M3) harus tetap terbaca setelah normalisasi.
+        item = dict(candidate)
+        item.update({
             "provider": provider,
             "model": model,
             "model_label": candidate.get("model_label") or model,
@@ -772,6 +775,7 @@ def prepare_candidates(candidates: List[Dict[str, Any]], task_type: str,
             "tier": candidate.get("tier") or model_policy.tier_for_model(model),
             "task_type": task_type,
         })
+        prepared.append(item)
     limit = max(1, model_policy.shortlist_size() or 1)
     prepared = prepared[:limit]
     if conversation_id and prepared:

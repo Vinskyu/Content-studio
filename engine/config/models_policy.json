@@ -236,6 +236,23 @@
       }
     }
   },
+  "routing": {
+    "heavy": {"tier": "strong", "first": ["antigravity"]},
+    "light": {"tier": "fast", "last": ["antigravity"]},
+    "initial_latency_ms": {
+      "antigravity": 4000,
+      "kilo": 1200,
+      "cloudflare": 1500,
+      "cohere": 1800,
+      "groq": 700,
+      "gemini": 900,
+      "openrouter": 1500,
+      "nvidia": 1200
+    },
+    "latency_ewma_alpha": 0.4,
+    "unclassified_label": "belum diklasifikasi",
+    "max_provider_switches": 1
+  },
   "data_notices": {
     "kilo": "Model gratis Kilo dapat diteruskan ke penyedia yang mencatat prompt. Jangan kirim data pribadi."
   },

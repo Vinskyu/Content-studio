@@ -249,6 +249,28 @@ def free_access(provider: str, policy: Optional[Dict[str, Any]] = None) -> Dict[
     }
 
 
+def routing(policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Aturan pemilihan model menurut jenis tugas (M3)."""
+    data = _section("routing", policy)
+    initial = data.get("initial_latency_ms") if isinstance(data.get("initial_latency_ms"), dict) else {}
+    out: Dict[str, Any] = {
+        "heavy_tier": str((data.get("heavy") or {}).get("tier") or "strong"),
+        "light_tier": str((data.get("light") or {}).get("tier") or "fast"),
+        "heavy_first": [str(p).lower() for p in ((data.get("heavy") or {}).get("first") or [])],
+        "light_last": [str(p).lower() for p in ((data.get("light") or {}).get("last") or [])],
+        "unclassified_label": str(data.get("unclassified_label") or "belum diklasifikasi"),
+        "initial_latency_ms": {str(k).lower(): float(v) for k, v in initial.items()},
+        "max_provider_switches": int(data.get("max_provider_switches") or 1),
+        "latency_ewma_alpha": float(data.get("latency_ewma_alpha") or 0.4),
+    }
+    return out
+
+
+def initial_latency_ms(provider: str, policy: Optional[Dict[str, Any]] = None) -> float:
+    table = routing(policy)["initial_latency_ms"]
+    return float(table.get(str(provider or "").lower()) or 0.0)
+
+
 def data_notice(provider: str, policy: Optional[Dict[str, Any]] = None) -> str:
     """Peringatan data sekali jalan untuk provider yang mencatat prompt."""
     rows = _section("data_notices", policy)

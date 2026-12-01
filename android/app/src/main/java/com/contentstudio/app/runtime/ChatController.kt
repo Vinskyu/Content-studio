@@ -493,7 +493,14 @@ object ChatController {
         }
     }
 
-    fun sendMessage(prompt: String, workspace: String): Boolean {
+    /** Kirim ulang pertanyaan dengan model lain yang siap, satu ketukan. */
+    fun retryWithOtherModel(prompt: String, workspace: String, provider: String, model: String): Boolean {
+        if (provider.isBlank() || model.isBlank()) return false
+        setHubSelection(provider, model, _hubEffort.value)
+        return sendMessage(prompt, workspace, forceManual = true)
+    }
+
+    fun sendMessage(prompt: String, workspace: String, forceManual: Boolean = false): Boolean {
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isEmpty()) return false
 
@@ -568,6 +575,7 @@ object ChatController {
                 mode = activeMode,
                 provider = activeProvider,
                 model = activeModel,
+                forceManual = forceManual,
                 effort = activeEffort,
                 attachments = currentAttachments,
                 onMeta = { meta ->

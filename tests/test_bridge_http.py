@@ -98,6 +98,10 @@ class BridgeHttpTest(unittest.TestCase):
             "PREFIX": "/usr",
             "NO_COLOR": "1",
             "CONTENTSTUDIO_IMAGE_OFFLINE": "1",
+            # Tes ini menguji "belum ada agen siap": jangan biarkan provider
+            # tanpa kunci (Kilo) mengambil katalog dari jaringan nyata.
+            "CONTENTSTUDIO_BOOT_REFRESH": "0",
+            "CONTENTSTUDIO_BASE_URL_KILO": "http://127.0.0.1:9/v1",
         })
         cls.proc = subprocess.Popen(
             [cls.node, BRIDGE],

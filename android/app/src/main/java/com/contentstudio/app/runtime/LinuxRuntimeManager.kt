@@ -230,6 +230,9 @@ data class HubMeta(
     val modelMismatch: Boolean = false,
     val action: String = "",
     val actionLabel: String = "",
+    val unclassified: Boolean = false,
+    val retryProvider: String = "",
+    val retryModel: String = "",
 )
 
 data class HubModelOption(
@@ -2252,6 +2255,7 @@ object LinuxRuntimeManager {
         onActionPlan: ((ActionPlanCardData) -> Unit)? = null,
         onSuggestions: ((List<String>) -> Unit)? = null,
         onDataWarning: ((provider: String, text: String) -> Unit)? = null,
+        forceManual: Boolean = false,
         onDelta: (String) -> Unit,
         onDone: (String) -> Unit,
         onError: (String) -> Unit,
@@ -2271,6 +2275,8 @@ object LinuxRuntimeManager {
                 put("provider", provider.ifBlank { "auto" })
                 if (model.isNotBlank() && model != "smart-auto") put("model", model)
                 put("effort", effort)
+                // "Ulangi dengan model lain": satu permintaan saja, tidak otomatis.
+                if (forceManual) put("forceManual", true)
                 if (attachments.isNotEmpty()) {
                     val arr = JSONArray()
                     attachments.forEach { arr.put(it) }
@@ -2370,6 +2376,11 @@ object LinuxRuntimeManager {
                                         modelMismatch = obj.optBoolean("modelMismatch", false),
                                         action = obj.optString("action", ""),
                                         actionLabel = obj.optString("actionLabel", ""),
+                                        unclassified = obj.optBoolean("unclassified", false),
+                                        retryProvider = obj.optJSONObject("retryOther")
+                                            ?.optString("provider", "") ?: "",
+                                        retryModel = obj.optJSONObject("retryOther")
+                                            ?.optString("model", "") ?: "",
                                         )
                                     )
                                 } else if (currentEvent == "suggestions" || type == "suggestions") {
