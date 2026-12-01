@@ -131,6 +131,8 @@ def default_config() -> Dict[str, Any]:
         "active_model": "smart-auto",
         "reasoning_effort": "medium",
         "auto_fallback": True,
+        # Sakelar "Pindah otomatis saat gagal" (default aktif).
+        "auto_switch_on_failure": True,
         "fallback_order": list(DEFAULT_FALLBACK_ORDER),
         "keys": {p: "" for p in PROVIDER_IDS},
         "verified_models": {p: [] for p in PROVIDER_IDS},
@@ -348,6 +350,8 @@ def apply_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     cfg["reasoning_effort"] = effort if effort in ("low", "medium", "high") else "medium"
     if "auto_fallback" in payload:
         cfg["auto_fallback"] = bool(payload.get("auto_fallback"))
+    if "auto_switch_on_failure" in payload:
+        cfg["auto_switch_on_failure"] = bool(payload.get("auto_switch_on_failure"))
 
     incoming_keys = payload.get("keys")
     if isinstance(incoming_keys, dict):
@@ -405,6 +409,7 @@ def sanitized_settings(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "active_model": cfg.get("active_model", "smart-auto"),
         "reasoning_effort": cfg.get("reasoning_effort", "medium"),
         "auto_fallback": bool(cfg.get("auto_fallback", True)),
+        "auto_switch_on_failure": bool(cfg.get("auto_switch_on_failure", True)),
         "fallback_order": cfg.get("fallback_order", list(DEFAULT_FALLBACK_ORDER)),
         "keys_masked": masked,
         "configured": configured,

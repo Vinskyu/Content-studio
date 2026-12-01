@@ -724,6 +724,17 @@ def call_gemini_tools(key: str, messages: List[Dict[str, Any]], tools: List[Dict
 def chat_with_tools(messages: List[Dict[str, Any]], tools: List[Dict[str, Any]],
                     system_prompt: Optional[str] = None, provider: Optional[str] = None,
                     model: Optional[str] = None, cache_dir: Optional[str] = None) -> Dict[str, Any]:
+    """Native tool-calling lewat gerbang quota governor (satu pintu LLM)."""
+    from engine import quota_governor as _qg
+
+    with _qg.gate(provider or "legacy_router", task_type="complex_agent"):
+        return _chat_with_tools_inner(messages, tools, system_prompt, provider, model, cache_dir)
+
+
+def _chat_with_tools_inner(messages: List[Dict[str, Any]], tools: List[Dict[str, Any]],
+                           system_prompt: Optional[str] = None, provider: Optional[str] = None,
+                           model: Optional[str] = None,
+                           cache_dir: Optional[str] = None) -> Dict[str, Any]:
     """
     Eksekusi native tool-calling multi-provider (Groq, Gemini, OpenRouter)
     dengan failover otomatis serta mode darurat JSON terstruktur jika semua native tool-calling gagal.
@@ -816,6 +827,18 @@ def route_call(task: str, prompt: str, image_path: Optional[str] = None,
                checkpoint_path: Optional[str] = None, pace: float = 4.0,
                out_path: Optional[str] = None, cache_dir: Optional[str] = None,
                raise_on_error: bool = False) -> str:
+    """Pemanggilan AI multi-key lewat gerbang quota governor (satu pintu LLM)."""
+    from engine import quota_governor as _qg
+
+    with _qg.gate("legacy_router", task_type="deep_creative"):
+        return _route_call_inner(task, prompt, image_path, checkpoint_path, pace,
+                                 out_path, cache_dir, raise_on_error)
+
+
+def _route_call_inner(task: str, prompt: str, image_path: Optional[str] = None,
+                      checkpoint_path: Optional[str] = None, pace: float = 4.0,
+                      out_path: Optional[str] = None, cache_dir: Optional[str] = None,
+                      raise_on_error: bool = False) -> str:
     """
     Menjalankan pemanggilan AI dengan Same-Tier Routing, Multi-Key Rotation,
     Auto-Pacing, Circuit Breaker, dan Checkpoint Resume.

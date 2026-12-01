@@ -6,6 +6,7 @@ percakapan. Tes memakai mock penuh: tidak ada panggilan jaringan.
 
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -14,9 +15,27 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from engine import llm_hub  # noqa: E402
+from engine import quota_governor as qg  # noqa: E402
 
 
 class HubResilienceTest(unittest.TestCase):
+    def setUp(self):
+        # State governor (cooldown/circuit breaker) bersifat persisten; tes
+        # memakai root sementara agar tidak mewarisi cooldown run sebelumnya.
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {
+            "CONTENTSTUDIO_ROOT": self.tmp.name,
+            "CONTENTSTUDIO_OUT_DIR": os.path.join(self.tmp.name, "out"),
+        })
+        self.env.start()
+        os.makedirs(os.path.join(self.tmp.name, "config"), exist_ok=True)
+        qg.reset_runtime_memory()
+
+    def tearDown(self):
+        qg.reset_runtime_memory()
+        self.env.stop()
+        self.tmp.cleanup()
+
     def test_hub_switches_agent_after_provider_failure(self):
         route = {
             "provider": "gemini", "provider_label": "Gemini", "kind": "direct",

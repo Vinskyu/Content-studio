@@ -39,7 +39,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 from engine import context_manager as cm
+from engine import model_policy
 from engine import provider_config as pc
+from engine import quota_governor as qg
 from engine import task_router as tr
 from engine import usage_tracker as ut
 
@@ -344,6 +346,24 @@ def _post_sse(provider: str, url: str, headers: Dict[str, str],
                 yield obj
 
 
+def _safe_events(provider: str, url: str, headers: Dict[str, str], payload: Dict[str, Any],
+                 state: Dict[str, Any]):
+    """Alirkan event SSE; bila terputus, teks parsial dipertahankan.
+
+    Stream yang putus di tengah TIDAK dikirim ulang otomatis: pemanggil hanya
+    menyimpan teks yang sudah diterima dan menandainya `partial`.
+    """
+    try:
+        for event in _post_sse(provider, url, headers, payload):
+            state["saw_event"] = True
+            yield event
+    except Exception:
+        if not state.get("saw_event"):
+            raise
+        state["partial"] = True
+        return
+
+
 class _StreamCleaner:
     """Saring blok penalaran agar tidak bocor ke stdout saat streaming."""
 
@@ -418,7 +438,8 @@ def _stream_openai(url: str, headers: Dict[str, str], payload: Dict[str, Any],
             except Exception:
                 pass
 
-    for event in _post_sse(provider, url, headers, payload):
+    stream_state: Dict[str, Any] = {"saw_event": False, "partial": False}
+    for event in _safe_events(provider, url, headers, payload, stream_state):
         model = str(event.get("model") or model)
         usage = event.get("usage") or {}
         if usage:
@@ -460,6 +481,7 @@ def _stream_openai(url: str, headers: Dict[str, str], payload: Dict[str, Any],
         "tool_calls": tool_calls,
         "tokens": tokens,
         "model": model,
+        "partial": bool(stream_state.get("partial")),
     }
 
 
@@ -481,7 +503,8 @@ def _stream_gemini(url: str, headers: Dict[str, str], payload: Dict[str, Any],
             except Exception:
                 pass
 
-    for event in _post_sse("gemini", url, headers, payload):
+    stream_state = {"saw_event": False, "partial": False}
+    for event in _safe_events("gemini", url, headers, payload, stream_state):
         usage = event.get("usageMetadata") or {}
         if usage:
             tokens = int(usage.get("totalTokenCount") or tokens)
@@ -504,6 +527,7 @@ def _stream_gemini(url: str, headers: Dict[str, str], payload: Dict[str, Any],
         "tool_calls": tool_calls,
         "tokens": tokens,
         "model": model,
+        "partial": bool(stream_state.get("partial")),
     }
 
 
@@ -669,6 +693,7 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
     steps: List[str] = []
     total_tokens = 0
     final_text = ""
+    partial_response = False
     streamed_all: List[str] = []
     loop_messages = payload.get("messages")
     loop_contents = payload.get("contents")
@@ -699,6 +724,10 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
                     _emit_think(line.strip()[:220])
         if clean:
             final_text = clean
+        if parsed.get("partial"):
+            # Stream terputus: simpan teks parsial, jangan kirim ulang otomatis.
+            partial_response = True
+            break
         calls = parsed.get("tool_calls") or []
         if not calls:
             break
@@ -742,6 +771,7 @@ def direct_chat(provider: str, model: str, handoff: Dict[str, Any], user_prompt:
         "multimodal": bool(vision.get("images")),
         "model": model,
         "provider": provider,
+        "partial": partial_response,
     }
 
 
@@ -862,6 +892,83 @@ def _sync_working_memory(workspace: str, session_id: Optional[str]) -> None:
     cm.refresh_working_memory(session_id, project, patch)
 
 
+def estimate_tokens(text: str) -> int:
+    """Estimasi kasar jumlah token (4 karakter per token) sebelum dikirim."""
+    return max(1, int(len(str(text or "")) / 4))
+
+
+def _message_text(message: Dict[str, Any]) -> str:
+    content = message.get("content") if isinstance(message, dict) else ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+    return ""
+
+
+def _compact_handoff(handoff: Dict[str, Any], task_type: str,
+                     max_tokens: Optional[int] = None) -> Dict[str, Any]:
+    """Hemat konteks: ringkas riwayat lama dan patuhi anggaran per jenis tugas.
+
+    Seluruh workspace tidak pernah dikirim; hanya system prompt, ringkasan
+    riwayat lama, dan pesan terbaru yang dibutuhkan giliran ini.
+    """
+    budget = model_policy.context_budget(task_type)
+    limits = model_policy.history_compaction()
+    compacted = dict(handoff or {})
+    messages = [dict(m) for m in (compacted.get("messages") or []) if isinstance(m, dict)]
+
+    max_messages = budget["history_messages"] or len(messages)
+    if len(messages) > max_messages:
+        older, recent = messages[:-max_messages], messages[-max_messages:]
+        summary = " | ".join(_message_text(m)[:120] for m in older if _message_text(m))
+        summary = summary[: limits["summary_max_chars"]]
+        messages = [{"role": "system", "content": f"Ringkasan riwayat lama: {summary}"}] + recent
+
+    for message in messages:
+        text = _message_text(message)
+        if text and len(text) > limits["message_max_chars"]:
+            message["content"] = text[: limits["message_max_chars"]]
+
+    system = str(compacted.get("system") or "")
+    budget_tokens = budget["context_tokens"] or 0
+    if budget_tokens:
+        while messages and estimate_tokens(system) + sum(
+                estimate_tokens(_message_text(m)) for m in messages) > budget_tokens:
+            if len(messages) == 1:
+                last = messages[0]
+                last["content"] = _message_text(last)[: max(200, budget_tokens * 4 - estimate_tokens(system) * 4)]
+                break
+            messages.pop(0)
+
+    compacted["messages"] = messages
+    compacted["max_tokens"] = int(max_tokens or budget["max_tokens"] or 0)
+    return compacted
+
+
+def _tiered_catalog(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Katalog untuk Auto: hanya model bertier dari pola kebijakan.
+
+    Model tanpa tier tetap tersedia untuk pilihan manual, tetapi tidak boleh
+    dipilih Auto. Provider CLI tanpa daftar model tetap dipertahankan.
+    """
+    catalog = pc.catalog(cfg)
+    providers = catalog.get("providers") or []
+    rows = providers if isinstance(providers, list) else list(providers.values())
+    filtered: List[Dict[str, Any]] = []
+    for provider_row in rows:
+        if not isinstance(provider_row, dict):
+            continue
+        models = [m for m in provider_row.get("models") or []
+                  if isinstance(m, dict)
+                  and (m.get("tier") or model_policy.tier_for_model(str(m.get("id") or "")))]
+        if models or str(provider_row.get("kind") or "") == "cli":
+            filtered.append({**provider_row, "models": models})
+    if not filtered:
+        return catalog
+    return {**catalog, "providers": filtered}
+
+
 def _resolve_route(provider: str, model: Optional[str], effort: str,
                    user_prompt: str, attachments: Optional[List[str]],
                    workspace: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -879,7 +986,7 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
     if provider == "auto":
         profile = tr.classify_task(user_prompt, attachments,
                                    {"active_project": workspace, "aspect_ratio": cfg.get("active_model")})
-        route = tr.select_best_route(profile, pc.catalog(cfg), usage_summary)
+        route = tr.select_best_route(profile, _tiered_catalog(cfg), usage_summary)
         if route.get("provider"):
             _emit_think(
                 f"Mode Auto mendeteksi tugas {route.get('label')} -> memilih "
@@ -924,7 +1031,7 @@ def _fallback_chain_for(route: Dict[str, Any], cfg: Dict[str, Any],
                         profile: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not cfg.get("auto_fallback", True):
         return []
-    catalog = pc.catalog(cfg)
+    catalog = _tiered_catalog(cfg)
     selected = tr.select_best_route(profile, catalog, ut.summary())
     chain = []
     for item in selected.get("fallback_chain") or []:
@@ -932,6 +1039,15 @@ def _fallback_chain_for(route: Dict[str, Any], cfg: Dict[str, Any],
             continue
         chain.append(item)
     return chain
+
+
+def _outcome_notice(switched_from: str, used_provider: str, waited: float) -> str:
+    """Satu baris alasan bila terjadi pindah provider atau menunggu."""
+    if switched_from and used_provider and switched_from != used_provider:
+        return f"Pindah dari {switched_from} ke {used_provider}."
+    if waited and float(waited) >= 1:
+        return f"Menunggu {int(waited)} dtk agar laju provider aman."
+    return ""
 
 
 def _is_retryable(exc: Exception) -> bool:
@@ -971,54 +1087,56 @@ def run_agent_turn(
     profile = route.get("profile") or tr.classify_task(user_prompt, attachments)
     chain = _fallback_chain_for(route, cfg, profile)
     candidates = [{"provider": route.get("provider"), "model": route.get("model"),
-                   "kind": route.get("kind", "direct")}] + chain
+                   "kind": route.get("kind", "direct")}] + [
+        {**c, "kind": c.get("kind", "direct")} for c in chain if isinstance(c, dict)
+    ]
+    candidates = qg.prepare_candidates(candidates, profile.get("task_type") or "fast_chat",
+                                       session_id or workspace or "")
 
-    switched_from = ""
-    last_error = ""
-    result: Optional[Dict[str, Any]] = None
-    used: Dict[str, Any] = {}
+    manual = (provider or "auto").lower() != "auto"
+    # Sakelar "Pindah otomatis saat gagal" (default aktif). Pilihan manual tidak
+    # pernah pindah provider walau sakelar aktif.
+    auto_switch = bool(cfg.get("auto_switch_on_failure", cfg.get("auto_fallback", True)))
+    allow_fallback = bool(auto_switch and not manual)
 
-    for idx, cand in enumerate(candidates):
+    def _invoke(cand: Dict[str, Any]) -> Dict[str, Any]:
         pid = str(cand.get("provider") or "")
         mid = str(cand.get("model") or "")
-        if not pid:
-            continue
-        if pid not in pc.CLI_PROVIDERS and not pc.is_configured(pid, cfg):
-            continue
-        if ut.quota_status(pid).get("status") == "exhausted" and idx < len(candidates) - 1:
-            last_error = f"{pid} kuota habis"
-            next_pid = str((candidates[idx + 1] or {}).get("provider") or "")
-            switched_from = switched_from or pid
-            _emit_think(f"Kuota {pid} habis, mengalihkan otomatis ke {next_pid}")
-            continue
-        try:
-            handoff = cm.build_handoff_payload(
-                session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
-            )
-            if pid in pc.CLI_PROVIDERS:
-                result = run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt, effort,
-                                       timeout=max(30, int(timeout)))
-            else:
-                result = direct_chat(pid, mid, handoff, user_prompt, attachments, effort,
-                                     on_delta=on_delta, cfg=cfg, timeout=timeout)
-            used = {"provider": pid, "model": result.get("model") or mid}
-            break
-        except Exception as exc:
-            last_error = str(exc)[:200]
-            ut.record_usage(pid, mid, requests=1, error=True)
-            if isinstance(exc, HubError) and exc.retry_after:
-                ut.mark_retry_after(pid, exc.retry_after)
-            elif isinstance(exc, HubError) and exc.status == 429:
-                ut.mark_retry_after(pid, 60)
-            if idx < len(candidates) - 1 and _is_retryable(exc):
-                switched_from = switched_from or pid
-                next_pid = str((candidates[idx + 1] or {}).get("provider") or "")
-                _emit_think(f"Mengalihkan otomatis ke {next_pid} setelah {last_error[:120]}")
-                continue
-            raise
+        handoff = cm.build_handoff_payload(
+            session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
+        )
+        if pid in pc.CLI_PROVIDERS:
+            return run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt, effort,
+                                 timeout=max(30, int(timeout)))
+        compacted = _compact_handoff(handoff, profile.get("task_type") or "fast_chat")
+        return direct_chat(pid, mid, compacted, user_prompt, attachments, effort,
+                           max_tokens=compacted.get("max_tokens") or 4096,
+                           on_delta=on_delta, cfg=cfg, timeout=timeout)
 
-    if result is None:
-        raise HubError(0, last_error or "Semua provider gagal", route.get("provider", ""))
+    try:
+        outcome = qg.run(
+            candidates, _invoke,
+            task_type=profile.get("task_type") or "fast_chat",
+            manual=manual,
+            allow_fallback=allow_fallback,
+            conversation_id=session_id or workspace or "",
+        )
+    except qg.GovernorError as exc:
+        ut.record_usage(exc.provider or route.get("provider", ""), route.get("model", ""),
+                        requests=1, error=True)
+        raise HubError(exc.status, str(exc), exc.provider or route.get("provider", ""),
+                       exc.retry_after) from exc
+    except qg.GovernorBusy as exc:
+        raise HubError(0, str(exc), exc.provider or route.get("provider", ""),
+                       max(1, exc.wait_seconds or 1)) from exc
+
+    result = outcome.get("result") or {}
+    switched_from = str(outcome.get("switched_from") or "")
+    used = {"provider": outcome.get("provider"), "model": outcome.get("model")}
+    if switched_from:
+        _emit_think(f"Pindah ke {used['provider']} setelah {switched_from} gagal.")
+    elif outcome.get("waited_seconds"):
+        _emit_think(f"Menunggu {outcome['waited_seconds']} dtk agar laju provider aman.")
 
     reply = str(result.get("content") or "").strip()
     tool_steps = result.get("tool_steps") or []
@@ -1055,6 +1173,9 @@ def run_agent_turn(
         "tokens": tokens,
         "latencyMs": int((time.time() - started) * 1000),
         "switchedFrom": switched_from,
+        "waitedSeconds": outcome.get("waited_seconds") or 0,
+        "partial": bool(result.get("partial")),
+        "notice": _outcome_notice(switched_from, used_provider, outcome.get("waited_seconds") or 0),
     }
     _emit_meta(meta)
     if event_callback:
