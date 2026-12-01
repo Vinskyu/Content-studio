@@ -126,18 +126,6 @@ fun ApiKeysScreen(onBack: () -> Unit) {
                 onValueChange = { key = it },
                 placeholder = "API key",
             )
-            if (provider.id == "custom") {
-                StudioTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    placeholder = "Base URL",
-                )
-                StudioTextField(
-                    value = modelId,
-                    onValueChange = { modelId = it },
-                    placeholder = "Model ID",
-                )
-            }
             if (message != null) {
                 StudioInlineMessage(text = message.orEmpty())
             }

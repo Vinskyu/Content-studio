@@ -66,7 +66,6 @@
     "gemini": {"requests_per_minute": 8, "concurrency": 1},
     "openrouter": {"requests_per_minute": 15, "concurrency": 1},
     "nvidia": {"requests_per_minute": 20, "concurrency": 1},
-    "custom": {"requests_per_minute": 10, "concurrency": 1},
     "default": {"requests_per_minute": 10, "concurrency": 1}
   },
   "pacing": {
@@ -133,11 +132,6 @@
       "rule": "allow_list",
       "pricing_known": true,
       "auto_allow": ["default"]
-    },
-    "custom": {
-      "rule": "never_free",
-      "pricing_known": false,
-      "auto_allow": []
     }
   },
   "free_access_sources": {

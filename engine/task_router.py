@@ -45,35 +45,30 @@ TASK_PRIORITIES: Dict[str, List[Dict[str, Any]]] = {
         {"provider": "gemini", "models": []},
         {"provider": "antigravity", "models": ["default"]},
         {"provider": "openrouter", "models": []},
-        {"provider": "custom", "models": []},
     ],
     "deep_creative": [
         {"provider": "gemini", "models": []},
         {"provider": "groq", "models": []},
         {"provider": "openrouter", "models": []},
         {"provider": "antigravity", "models": ["default"]},
-        {"provider": "custom", "models": []},
     ],
     "pipeline_execution": [
         {"provider": "antigravity", "models": ["default"]},
         {"provider": "gemini", "models": []},
         {"provider": "groq", "models": []},
         {"provider": "openrouter", "models": []},
-        {"provider": "custom", "models": []},
     ],
     "complex_agent": [
         {"provider": "antigravity", "models": ["default"]},
         {"provider": "gemini", "models": []},
         {"provider": "groq", "models": []},
         {"provider": "openrouter", "models": []},
-        {"provider": "custom", "models": []},
     ],
     "fast_chat": [
         {"provider": "groq", "models": []},
         {"provider": "gemini", "models": []},
         {"provider": "openrouter", "models": []},
         {"provider": "antigravity", "models": ["default"]},
-        {"provider": "custom", "models": []},
     ],
 }
 

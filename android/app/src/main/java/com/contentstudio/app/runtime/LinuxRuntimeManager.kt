@@ -278,10 +278,6 @@ data class HubSettingsSnapshot(
     val thinking: String = "auto",
     val keysMasked: Map<String, String> = emptyMap(),
     val configured: Map<String, Boolean> = emptyMap(),
-    val customBaseUrl: String = "",
-    val customModel: String = "",
-    val customKeyMasked: String = "",
-    val customMultimodal: Boolean = false,
     val cloudflareAccountId: String = "",
     val providers: List<HubProviderInfo> = emptyList(),
     val quota: Map<String, HubQuotaInfo> = emptyMap(),
@@ -2138,7 +2134,6 @@ object LinuxRuntimeManager {
         val configuredObj = obj.optJSONObject("configured") ?: JSONObject()
         val configured = mutableMapOf<String, Boolean>()
         configuredObj.keys().forEach { key -> configured[key] = configuredObj.optBoolean(key, false) }
-        val custom = obj.optJSONObject("custom") ?: JSONObject()
         return HubSettingsSnapshot(
             activeProvider = obj.optString("active_provider", "auto"),
             activeModel = obj.optString("active_model", "smart-auto"),
@@ -2147,10 +2142,6 @@ object LinuxRuntimeManager {
             thinking = obj.optString("thinking", "auto"),
             keysMasked = masked,
             configured = configured,
-            customBaseUrl = custom.optString("base_url", ""),
-            customModel = custom.optString("model", ""),
-            customKeyMasked = custom.optString("api_key", ""),
-            customMultimodal = custom.optBoolean("multimodal", false),
             cloudflareAccountId = obj.optString("cloudflare_account_id", ""),
             providers = providers,
             quota = quota,

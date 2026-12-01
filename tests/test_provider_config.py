@@ -76,17 +76,12 @@ class ProviderVerifyTest(unittest.TestCase):
         self.assertEqual([m["id"] for m in stored], ["gemini-2.5-pro"])
         self.assertEqual(stored[0]["label"], "Gemini 2.5 Pro")
 
-    def test_custom_stores_ids_from_models_endpoint(self):
-        cfg = pc.load_config()
-        cfg["custom"] = {"base_url": "https://llm.contoh.test/v1", "api_key": "kunci-custom",
-                         "model_id": "", "multimodal": False}
-        pc.save_config(cfg)
-        payload = {"data": [{"id": "model-a"}, {"id": "model-b"}]}
-        with mock.patch.object(pc, "_open", return_value=FakeResponse(payload)):
+    def test_custom_provider_is_not_registered(self):
+        self.assertNotIn("custom", pc.PROVIDER_IDS)
+        with mock.patch.object(pc, "_open", side_effect=AssertionError("tidak boleh dipanggil")):
             res = pc.verify_and_fetch_models("custom")
-        self.assertTrue(res["ok"], res)
-        stored = pc.load_config()["verified_models"]["custom"]
-        self.assertEqual([m["id"] for m in stored], ["model-a", "model-b"])
+        self.assertFalse(res["ok"])
+        self.assertIn("tidak dikenali", res["error"])
 
     def test_verify_all_skips_providers_without_keys(self):
         gemini_payload = {

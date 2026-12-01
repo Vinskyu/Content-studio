@@ -51,7 +51,7 @@ VISUAL_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".mp4", "
 CLI_PROVIDERS = ("antigravity", "cline")
 DIRECT_PROVIDERS = (
     "gemini", "groq", "mistral", "zai", "cohere", "nvidia", "sambanova",
-    "cloudflare", "openrouter", "custom",
+    "cloudflare", "openrouter",
 )
 
 HANDOFF_INSTRUCTION = (

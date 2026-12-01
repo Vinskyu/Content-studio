@@ -56,8 +56,8 @@ BASELINE_LIMITS: Dict[str, Dict[str, Any]] = {
                    "tokens_per_day": 10000, "unit": "Neurons/hari", "note": "Workers AI free neurons"},
     "openrouter": {"period": "dynamic", "rpm": 20, "requests_per_day": 50, "requests_per_month": 0,
                    "tokens_per_day": 0, "unit": "req/hari", "note": "Free model :free"},
-    "custom": {"period": "dynamic", "rpm": 0, "requests_per_day": 0, "requests_per_month": 0,
-               "tokens_per_day": 0, "unit": "custom", "note": "Mengikuti penyedia kustom"},
+    "default": {"period": "dynamic", "rpm": 10, "requests_per_day": 0, "requests_per_month": 0,
+                "tokens_per_day": 0, "unit": "req/menit", "note": "Penyedia tanpa baseline khusus"},
 }
 
 
@@ -270,7 +270,7 @@ def update_from_headers(provider: str, headers: Any, model: str = "") -> Dict[st
 
 
 def _limits_for(provider: str, entry: Dict[str, Any]) -> Dict[str, Any]:
-    limits = dict(BASELINE_LIMITS.get((provider or "").lower(), BASELINE_LIMITS["custom"]))
+    limits = dict(BASELINE_LIMITS.get((provider or "").lower(), BASELINE_LIMITS["default"]))
     live = entry.get("live_limits") if isinstance(entry.get("live_limits"), dict) else {}
     models_live = live.get("models") if isinstance(live.get("models"), dict) else {}
     if models_live:

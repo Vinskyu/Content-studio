@@ -2,7 +2,7 @@
 """Penemuan model otomatis per provider (tanpa kolom ketik model ID).
 
 Daftar model diambil dari endpoint /models provider resmi (Groq, Gemini,
-OpenRouter, NVIDIA NIM, custom) setelah kunci disimpan, disaring menjadi model
+OpenRouter, NVIDIA NIM) setelah kunci disimpan, disaring menjadi model
 teks/chat saja, diberi tier dari pola di engine/config/models_policy.json, lalu
 disimpan ke `verified_models` (katalog provider) dan ke cache
 `config/models_cache.json` (data runtime, tidak ikut paket studio-core).
@@ -42,7 +42,6 @@ PROVIDER_KIND = {
     "gemini": "gemini",
     "openrouter": "openrouter",
     "nvidia": "openai",
-    "custom": "openai",
     "antigravity": "cli",
 }
 

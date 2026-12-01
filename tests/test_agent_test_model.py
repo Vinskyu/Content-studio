@@ -20,9 +20,9 @@ class TestModelProviderTest(unittest.TestCase):
     def test_test_model_rejects_unknown_provider(self):
         with mock.patch.object(llm_hub, "run_agent_turn",
                                side_effect=AssertionError("tidak boleh dipanggil")):
-            res = agent_hub.test_model("custom", "model-custom")
+            res = agent_hub.test_model("vendor-tak-dikenal", "model-asing")
         self.assertFalse(res["ok"])
-        self.assertEqual(res["provider"], "custom")
+        self.assertEqual(res["provider"], "vendor-tak-dikenal")
         self.assertIn("resmi", res["error"])
 
     def test_test_model_rejects_empty_and_auto_provider(self):

@@ -307,5 +307,5 @@ object StudioRepository {
         )
     }
 
-    val ALLOWED_PROVIDERS: Set<String> = setOf("auto", "antigravity", "gemini", "groq", "openrouter", "custom")
+    val ALLOWED_PROVIDERS: Set<String> = setOf("auto", "antigravity", "gemini", "groq", "openrouter")
 }

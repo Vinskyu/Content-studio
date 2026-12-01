@@ -8,7 +8,6 @@ Mengelola `config/providers.json` untuk 5 provider resmi:
 - gemini (Google Gemini Direct)
 - groq (Groq Direct)
 - openrouter (OpenRouter Direct)
-- custom (Custom OpenAI-Compatible)
 
 Nol hardcode model tebakan: verified_models untuk gemini, groq, openrouter
 awalnya kosong ([]) dan hanya terisi setelah live verifikasi koneksi API sukses.
@@ -34,7 +33,7 @@ from engine.runtime import get_root_dir
 
 CONFIG_REL_PATH = os.path.join("config", "providers.json")
 
-DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia", "custom")
+DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia")
 CLI_PROVIDERS = ("antigravity",)
 PROVIDER_IDS = CLI_PROVIDERS + DIRECT_PROVIDERS
 
@@ -81,14 +80,6 @@ PROVIDER_META: Dict[str, Dict[str, Any]] = {
         "env_keys": ["NVIDIA_API_KEY", "NVIDIA_NIM_API_KEY"],
         "needs_account_id": False,
     },
-    "custom": {
-        "label": "Custom Endpoint",
-        "kind": "direct",
-        "format": "openai",
-        "base_url": "",
-        "env_keys": ["CUSTOM_API_KEY", "CUSTOM_BASE_URL", "CUSTOM_MODEL"],
-        "needs_account_id": False,
-    },
 }
 
 def _caps(multimodal: bool = False, tools: bool = False, reasoning: bool = False,
@@ -114,7 +105,7 @@ def _model(model_id: str, label: str, caps: Dict[str, Any],
     return item
 
 # Antigravity bawaan selalu punya 1 model pasti: "default"
-# Provider BYOK (gemini, groq, openrouter, custom) awalnya KOSONG ([]).
+# Provider BYOK (gemini, groq, openrouter, nvidia) awalnya KOSONG ([]).
 PROVIDER_MODELS: Dict[str, List[Dict[str, Any]]] = {
     "antigravity": [
         _model("default", "Antigravity (Bawaan)", _caps(True, True, False, "fast"), 200000),
@@ -123,7 +114,6 @@ PROVIDER_MODELS: Dict[str, List[Dict[str, Any]]] = {
     "groq": [],
     "openrouter": [],
     "nvidia": [],
-    "custom": [],
 }
 
 DEFAULT_FALLBACK_ORDER = [
@@ -132,7 +122,6 @@ DEFAULT_FALLBACK_ORDER = [
     "openrouter",
     "nvidia",
     "antigravity",
-    "custom",
 ]
 
 def default_config() -> Dict[str, Any]:
@@ -144,12 +133,6 @@ def default_config() -> Dict[str, Any]:
         "fallback_order": list(DEFAULT_FALLBACK_ORDER),
         "keys": {p: "" for p in PROVIDER_IDS},
         "verified_models": {p: [] for p in PROVIDER_IDS},
-        "custom": {
-            "base_url": "",
-            "api_key": "",
-            "model_id": "",
-            "multimodal": False,
-        },
         "updated_at": "",
     }
 
@@ -169,8 +152,6 @@ def _merge_defaults(data: Any) -> Dict[str, Any]:
                 v_list = val.get(p)
                 if isinstance(v_list, list):
                     cfg["verified_models"][p] = v_list
-        elif key == "custom" and isinstance(val, dict):
-            cfg["custom"].update({k: val.get(k, cfg["custom"].get(k)) for k in cfg["custom"]})
         elif key in cfg:
             cfg[key] = val
     order = [str(p).lower() for p in (cfg.get("fallback_order") or []) if str(p).lower() in PROVIDER_IDS]
@@ -228,18 +209,12 @@ def resolve_key(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     meta = PROVIDER_META.get(provider) or {}
     if meta.get("kind") == "cli":
         return "cli"
-    if provider == "custom":
-        val = str((cfg.get("custom") or {}).get("api_key") or "").strip()
-        return val or _env_lookup(meta.get("env_keys") or [])
     val = str((cfg.get("keys") or {}).get(provider) or "").strip()
     return val or _env_lookup(meta.get("env_keys") or [])
 
 def resolve_base_url(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     provider = (provider or "").lower()
     cfg = config or load_config()
-    if provider == "custom":
-        base = str((cfg.get("custom") or {}).get("base_url") or "").strip()
-        return base or _env_lookup(["CUSTOM_BASE_URL"])
     return str((PROVIDER_META.get(provider) or {}).get("base_url") or "")
 
 def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> bool:
@@ -250,9 +225,6 @@ def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> boo
         return True
     if not resolve_key(provider, cfg):
         return False
-    if provider == "custom":
-        custom = cfg.get("custom") or {}
-        return bool(resolve_base_url(provider, cfg) and (custom.get("model_id") or custom.get("model")))
     verified = (cfg.get("verified_models") or {}).get(provider)
     if isinstance(verified, list) and len(verified) > 0:
         return True
@@ -263,12 +235,6 @@ def provider_models(provider: str, config: Optional[Dict[str, Any]] = None) -> L
     cfg = config or load_config()
     if provider == "antigravity":
         return [dict(m) for m in PROVIDER_MODELS["antigravity"]]
-    if provider == "custom":
-        custom = cfg.get("custom") or {}
-        mid = str(custom.get("model_id") or custom.get("model") or "").strip()
-        if mid and resolve_base_url(provider, cfg):
-            return [_model(mid, mid, _caps(bool(custom.get("multimodal")), True, False, "fast"))]
-        return []
     verified = (cfg.get("verified_models") or {}).get(provider)
     if isinstance(verified, list) and len(verified) > 0:
         return [dict(m) for m in verified]
@@ -290,7 +256,7 @@ def list_providers(config: Optional[Dict[str, Any]] = None, include_keys: bool =
     out: List[Dict[str, Any]] = []
     for pid in PROVIDER_IDS:
         meta = PROVIDER_META[pid]
-        key = resolve_key(pid, cfg) if pid != "custom" else resolve_key("custom", cfg)
+        key = resolve_key(pid, cfg)
         masked = ""
         if key and key != "cli":
             masked = (key[:3] + "..." + key[-3:]) if len(key) > 8 else "***"
@@ -370,24 +336,6 @@ def apply_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
         cfg["keys"] = keys
         cfg["verified_models"] = verified
 
-    custom = payload.get("custom")
-    if isinstance(custom, dict):
-        base = cfg.get("custom") if isinstance(cfg.get("custom"), dict) else {}
-        for field in ("base_url", "model", "model_id", "label"):
-            if field in custom:
-                base[field] = str(custom.get(field) or "").strip()
-        if "model" in custom and "model_id" not in custom:
-            base["model_id"] = str(custom.get("model") or "").strip()
-        if "api_key" in custom:
-            key_text = str(custom.get("api_key") or "").strip()
-            if not key_text:
-                base["api_key"] = ""
-            elif "*" not in key_text:
-                base["api_key"] = key_text
-        if "multimodal" in custom:
-            base["multimodal"] = bool(custom.get("multimodal"))
-        cfg["custom"] = base
-
     cfg["updated_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     save_config(cfg)
     return sanitized_settings(cfg)
@@ -401,9 +349,6 @@ def sanitized_settings(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         raw = str(keys.get(p) or "")
         masked[p] = mask_key(raw)
         configured[p] = is_configured(p, cfg)
-    custom_cfg = dict(cfg.get("custom") or {})
-    if custom_cfg.get("api_key"):
-        custom_cfg["api_key"] = mask_key(str(custom_cfg.get("api_key")))
     return {
         "active_provider": cfg.get("active_provider", "auto"),
         "active_model": cfg.get("active_model", "smart-auto"),
@@ -411,7 +356,6 @@ def sanitized_settings(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "fallback_order": cfg.get("fallback_order", list(DEFAULT_FALLBACK_ORDER)),
         "keys_masked": masked,
         "configured": configured,
-        "custom": custom_cfg,
         "updated_at": cfg.get("updated_at") or "",
     }
 
@@ -442,7 +386,7 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
         models = [dict(m) for m in PROVIDER_MODELS["antigravity"]]
         return {"ok": True, "count": len(models), "models": models}
 
-    if not key and provider != "custom":
+    if not key:
         cfg.setdefault("verified_models", {})[provider] = []
         save_config(cfg)
         return {"ok": False, "error": "API Key kosong"}
@@ -534,42 +478,6 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                     caps = _caps(multimodal=False, tools=True, reasoning=False, speed="fast")
                     models.append(_model(mid, name, caps, m.get("context_length") or 128000))
 
-        elif provider == "custom":
-            b_url = (base_url or resolve_base_url("custom", cfg)).strip().rstrip("/")
-            m_id = (model_id or (cfg.get("custom") or {}).get("model_id") or "").strip()
-            if not b_url:
-                raise Exception("Base URL custom kosong")
-            # Tes koneksi HTTP ringan + daftar model dari endpoint /models
-            test_url = f"{b_url}/models"
-            headers = {"User-Agent": "ContentStudio/3.8"}
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
-            req = urllib.request.Request(test_url, headers=headers)
-            listed_ids: List[str] = []
-            try:
-                with _open(req, timeout=15) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace")
-                listed = json.loads(raw or "{}")
-                for item in (listed.get("data") or listed.get("models") or []):
-                    if isinstance(item, dict):
-                        listed_ids.append(str(item.get("id") or item.get("name") or "").strip())
-                    elif isinstance(item, str):
-                        listed_ids.append(item.strip())
-            except urllib.error.HTTPError as he:
-                # Bila 404 (beberapa provider tidak sediakan /models), pakai model_id manual.
-                if he.code not in (200, 404, 405):
-                    raise Exception(f"HTTP Error {he.code}: {he.reason}")
-            except Exception:
-                # Endpoint /models tidak wajib ada pada provider kompatibel-OpenAI.
-                listed_ids = []
-            caps = _caps(multimodal=bool((cfg.get("custom") or {}).get("multimodal")), tools=True, reasoning=False, speed="fast")
-            # ID dari endpoint /models yang disimpan, bukan nama tampilan.
-            ordered_ids = ([m_id] if m_id else []) + [i for i in listed_ids if i and i != m_id]
-            if not ordered_ids:
-                raise Exception("Tidak ada model custom yang ditemukan")
-            for item_id in ordered_ids[:60]:
-                models.append(_model(item_id, item_id, caps, 128000))
-
         if not models:
             raise Exception("Tidak ada model aktif yang ditemukan untuk akun ini")
 
@@ -588,14 +496,7 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
         # Simpan verified_models ke config
         cfg.setdefault("verified_models", {})[provider] = models
         if api_key:
-            if provider == "custom":
-                cfg.setdefault("custom", {})["api_key"] = api_key
-                if base_url:
-                    cfg["custom"]["base_url"] = base_url
-                if model_id:
-                    cfg["custom"]["model_id"] = model_id
-            else:
-                cfg.setdefault("keys", {})[provider] = api_key
+            cfg.setdefault("keys", {})[provider] = api_key
         save_config(cfg)
 
         return {"ok": True, "count": len(models), "models": models}
@@ -622,9 +523,7 @@ def verify_all_configured(config: Optional[Dict[str, Any]] = None) -> Dict[str, 
     cfg = config or load_config()
     results: Dict[str, Any] = {}
     for pid in PROVIDER_IDS:
-        if pid == "custom":
-            has_credentials = bool(resolve_base_url(pid, cfg))
-        elif pid in CLI_PROVIDERS:
+        if pid in CLI_PROVIDERS:
             has_credentials = True
         else:
             has_credentials = bool(resolve_key(pid, cfg))
