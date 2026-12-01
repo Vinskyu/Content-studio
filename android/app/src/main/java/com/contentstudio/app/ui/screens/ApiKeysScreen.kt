@@ -3,9 +3,12 @@ package com.contentstudio.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -17,9 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.contentstudio.app.runtime.HubSettingsSnapshot
 import com.contentstudio.app.runtime.LinuxRuntimeManager
+import com.contentstudio.app.runtime.StudioProjectsRepository
 import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioInlineMessage
@@ -37,20 +40,27 @@ import kotlinx.coroutines.withContext
 
 private val DS = StudioDesignSystem
 
-private data class ProviderEntry(val id: String, val label: String)
+private data class ApiProviderEntry(
+    val id: String,
+    val label: String,
+    val keyHint: String,
+    val freeNoCard: Boolean,
+)
 
-// Hanya provider resmi. Tidak ada perantara atau router pihak ketiga.
-private val PROVIDERS = listOf(
-    ProviderEntry("gemini", "Gemini"),
-    ProviderEntry("groq", "Groq"),
-    ProviderEntry("openrouter", "OpenRouter"),
+private val API_KEY_PROVIDERS = listOf(
+    ApiProviderEntry("groq", "Groq", "gsk_...", true),
+    ApiProviderEntry("gemini", "Gemini API", "AIza...", true),
+    ApiProviderEntry("openrouter", "OpenRouter (:free)", "sk-or-v1-...", true),
+    ApiProviderEntry("cloudflare", "Cloudflare Workers AI", "ACCOUNT_ID:TOKEN", true),
+    ApiProviderEntry("nvidia", "NVIDIA NIM", "nvapi-...", false),
+    ApiProviderEntry("cohere", "Cohere", "API key Cohere", false),
 )
 
 @Composable
 fun ApiKeysScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<HubSettingsSnapshot?>(null) }
-    var editing by remember { mutableStateOf<ProviderEntry?>(null) }
+    var editing by remember { mutableStateOf<ApiProviderEntry?>(null) }
     var testing by remember { mutableStateOf<String?>(null) }
     var testResult by remember { mutableStateOf<String?>(null) }
 
@@ -65,29 +75,37 @@ fun ApiKeysScreen(onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DS.BgCanvas),
+            .background(DS.BgCanvas)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
-        StudioTopBar(title = "API Keys", onBack = onBack)
+        StudioTopBar(title = "API Keys", subtitle = "Kunci provider resmi", onBack = onBack)
         StudioRowDivider()
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(PROVIDERS, key = { it.id }) { provider ->
+            items(API_KEY_PROVIDERS, key = { it.id }) { provider ->
                 val masked = snapshot?.keysMasked?.get(provider.id).orEmpty()
+                val freeTag = if (provider.freeNoCard) "100% Gratis tanpa kartu kredit" else "Opsional"
+                val subtitle = buildString {
+                    append(if (masked.isBlank()) "Format: ${provider.keyHint}" else masked)
+                    append(" · ")
+                    append(freeTag)
+                }
                 StudioListRow(
                     title = provider.label,
-                    subtitle = masked.ifBlank { "Belum diisi" },
+                    subtitle = subtitle,
                     done = snapshot?.configured?.get(provider.id) == true,
                     onClick = { editing = provider },
                     trailing = {
                         StudioTextAction(
-                            text = if (testing == provider.id) "Menguji" else "Tes model",
+                            text = if (testing == provider.id) "Menguji" else "Uji Kunci",
                             enabled = testing == null,
                             onClick = {
                                 testing = provider.id
                                 testResult = null
                                 scope.launch {
                                     val result = withContext(Dispatchers.IO) {
-                                        com.contentstudio.app.runtime.StudioProjectsRepository.testModel(provider.id)
+                                        StudioProjectsRepository.testModel(provider.id)
                                     }
                                     testing = null
                                     testResult = if (result.ok) {
@@ -95,7 +113,6 @@ fun ApiKeysScreen(onBack: () -> Unit) {
                                             append("Model: ").append(result.reportedModel.ifBlank { result.requestedModel })
                                             append(" · ").append(result.latencyMs).append(" ms")
                                             if (result.resultText.isNotBlank()) append(" · \"").append(result.resultText.take(80)).append("\"")
-                                            if (result.mismatch) append(" · model berbeda dari yang diminta")
                                         }
                                     } else {
                                         "Gagal: ${result.error.ifBlank { "provider tidak merespons" }}"
@@ -114,51 +131,57 @@ fun ApiKeysScreen(onBack: () -> Unit) {
     val provider = editing
     if (provider != null) {
         var key by remember(provider.id) { mutableStateOf("") }
-        var baseUrl by remember(provider.id) { mutableStateOf("") }
-        var modelId by remember(provider.id) { mutableStateOf("") }
         var busy by remember(provider.id) { mutableStateOf(false) }
         var message by remember(provider.id) { mutableStateOf<String?>(null) }
 
         StudioSheet(onDismiss = { editing = null }) {
             StudioSheetTitle(title = provider.label)
+            Text(
+                text = "Petunjuk format: ${provider.keyHint}" +
+                    if (provider.freeNoCard) " (100% Gratis tanpa kartu kredit)" else "",
+                style = DS.TypeMeta,
+                color = DS.TextMuted,
+            )
             StudioTextField(
                 value = key,
                 onValueChange = { key = it },
-                placeholder = "API key",
+                placeholder = provider.keyHint,
             )
             if (message != null) {
                 StudioInlineMessage(text = message.orEmpty())
             }
             if (testResult != null) {
-                Text(text = testResult.orEmpty(), style = DS.TypeMeta)
+                Text(text = testResult.orEmpty(), style = DS.TypeMeta, color = DS.TextSecondary)
             }
-            StudioPrimaryButton(
-                text = if (busy) "Memverifikasi" else "Tes & simpan",
-                enabled = key.isNotBlank() && !busy,
-                modifier = Modifier.fillMaxWidth().padding(top = DS.Space4),
-                onClick = {
-                    busy = true
-                    message = null
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            StudioRepository.testAndSaveProvider(
-                                provider = provider.id,
-                                apiKey = key,
-                                baseUrl = baseUrl,
-                                modelId = modelId,
-                            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = DS.Space4),
+                horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+            ) {
+                StudioPrimaryButton(
+                    text = if (busy) "Memverifikasi" else "Uji Kunci & Simpan",
+                    enabled = key.isNotBlank() && !busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        busy = true
+                        message = null
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                LinuxRuntimeManager.saveProviderKey(provider.id, key.trim(), "", "")
+                            }
+                            busy = false
+                            if (ok) {
+                                reload()
+                                StudioRepository.refreshModels()
+                                editing = null
+                            } else {
+                                message = "Kunci tidak diterima atau gagal diverifikasi ke server."
+                            }
                         }
-                        busy = false
-                        if (result.optBoolean("ok", false)) {
-                            key = ""
-                            editing = null
-                            reload()
-                        } else {
-                            message = result.optString("error", "Verifikasi gagal")
-                        }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
     }
 }

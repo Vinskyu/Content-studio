@@ -3370,44 +3370,13 @@ async function handleHubChat(req, res, body, userMsg) {
   if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
 
   const activeWorkspace = session.workspace || st.active_workspace || '';
+  emitStatus('Menyiapkan mesin...');
 
-  // K4: langkah nyata dengan batas 20 detik, bukan progres berputar tanpa makna.
-  emitStatus('Memeriksa login Antigravity');
-  let agentsPayload = null;
-  try {
-    const prepArgs = ['engine/agent_hub.py', 'agents'];
-    if (activeWorkspace) prepArgs.push('--workspace', path.basename(activeWorkspace));
-    agentsPayload = await runStudioPython(prepArgs, 20000);
-  } catch (_) {
-    agentsPayload = null;
+  if (activeChatProc) {
+    try { activeChatProc.kill('SIGTERM'); } catch (_) {}
+    activeChatProc = null;
   }
-  emitStatus('Memeriksa kunci API');
-  const agentList = (agentsPayload && Array.isArray(agentsPayload.agents))
-    ? agentsPayload.agents
-    : null;
-  if (agentList) {
-    const readyAgents = agentList.filter((a) => a && a.ready);
-    if (readyAgents.length === 0) {
-      const antigravity = agentList.find((a) => a && a.id === 'antigravity');
-      const keyed = agentList.filter((a) => a && a.configured && a.id !== 'antigravity');
-      const noCredentials = !(antigravity && antigravity.ready) && keyed.length === 0;
-      const text = noCredentials
-        ? 'Belum ada agen siap: Antigravity belum login dan belum ada kunci API.'
-        : 'Belum ada agen siap: kunci tersimpan tetapi daftar modelnya kosong.';
-      const actionLabel = 'Buka API Keys';
-      emit({
-        type: 'error', text, cause: noCredentials ? 'no_credentials' : 'empty_models',
-        action: 'open_api_keys', actionLabel,
-      });
-      emitStatus(`${text} ${actionLabel}`, '', 'error');
-      session.messages.push({ role: 'assistant', content: text, timestamp: Date.now() });
-      session.updated_at = Date.now();
-      saveSession(session);
-      clearInterval(heartbeatTimer);
-      if (!res.writableEnded) res.end();
-      return;
-    }
-  }
+
   const args = ['engine/operator.py', '--hub-chat', userMsg, '--mode', chatMode,
     '--provider', provider || 'auto', '--session-id', session.id];
   if (model) args.push('--model', model);
@@ -3524,17 +3493,24 @@ async function handleHubChat(req, res, body, userMsg) {
     const finalReply = stripAnsi(stdoutText).trim();
     const errTail = cleanStderr(stderrAll).split('\n').slice(-4).join(' ').slice(0, 500);
 
-    if (code === 0 && finalReply) {
+    if (code === 0 && finalReply && !(metaSent && metaSent.action === 'open_api_keys')) {
       session.messages.push({ role: 'assistant', content: finalReply, timestamp: Date.now(), meta: metaSent });
       session.updated_at = Date.now();
       saveSession(session);
       emit({ type: 'done', text: finalReply, session_id: session.id, meta: metaSent });
     } else {
-      const fallback = finalReply || errTail || `Agent Hub keluar dengan kode ${code}`;
+      const fallback = finalReply || (metaSent && metaSent.notice) || errTail || `Agent Hub keluar dengan kode ${code}`;
       session.messages.push({ role: 'assistant', content: fallback, timestamp: Date.now() });
       session.updated_at = Date.now();
       saveSession(session);
-      emit({ type: 'error', text: fallback, session_id: session.id });
+      emit({
+        type: 'error',
+        text: fallback,
+        session_id: session.id,
+        action: (metaSent && metaSent.action) || '',
+        actionLabel: (metaSent && metaSent.actionLabel) || '',
+        cause: (metaSent && metaSent.cause) || '',
+      });
     }
     if (!res.writableEnded) res.end();
   });
@@ -4577,8 +4553,17 @@ const server = http.createServer(async (req, res) => {
     const st = readState();
     const active = ensureActiveSession();
     const authenticated = fs.existsSync(AUTH_MARKER_FILE);
+    let coreSha = process.env.CONTENTSTUDIO_CORE_SHA256 || '';
+    if (!coreSha) {
+      try {
+        const marker = path.join(CONTENT_STUDIO_DIR, '.core_sha256');
+        if (fs.existsSync(marker)) coreSha = fs.readFileSync(marker, 'utf8').trim();
+      } catch (_) {}
+    }
     return sendJson(res, 200, {
       status: 'ok',
+      pid: process.pid,
+      core_sha256: coreSha,
       engine: 'antigravity',
       authenticated: authenticated,
       logged_in: authenticated,

@@ -222,15 +222,11 @@ def load_config() -> Dict[str, Any]:
 def save_config(config: Dict[str, Any]) -> bool:
     path = get_config_path()
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        from engine.runtime import atomic_write_json
         payload = _merge_defaults(config)
         import time
         payload["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, path)
-        return True
+        return atomic_write_json(path, payload)
     except Exception:
         return False
 
@@ -284,13 +280,25 @@ def resolve_account_id(provider: str, config: Optional[Dict[str, Any]] = None) -
     account, _ = _split_account_key(provider, raw)
     return account
 
+def is_debug_or_test_mode() -> bool:
+    """Override base URL hanya diizinkan pada mode debug atau unit test."""
+    if os.environ.get("CONTENTSTUDIO_ENV", "").strip().lower() == "production":
+        return False
+    if os.environ.get("CONTENTSTUDIO_DEBUG", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if os.environ.get("PYTEST_CURRENT_TEST") or "unittest" in sys.modules:
+        return True
+    return False
+
+
 def resolve_base_url(provider: str, config: Optional[Dict[str, Any]] = None) -> str:
     provider = (provider or "").lower()
     cfg = config or load_config()
-    # Endpoint bisa diarahkan ke gateway sendiri/uji lewat env, tanpa mengubah kode.
-    override = os.environ.get("CONTENTSTUDIO_BASE_URL_" + provider.upper().replace("-", "_"))
-    if override and override.strip():
-        return override.strip()
+    # Endpoint override hanya berlaku di mode debug/test, diabaikan pada build produksi.
+    if is_debug_or_test_mode():
+        override = os.environ.get("CONTENTSTUDIO_BASE_URL_" + provider.upper().replace("-", "_"))
+        if override and override.strip():
+            return override.strip()
     base = str((PROVIDER_META.get(provider) or {}).get("base_url") or "")
     if "{account_id}" in base:
         account = resolve_account_id(provider, cfg)

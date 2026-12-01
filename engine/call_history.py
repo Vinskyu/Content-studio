@@ -17,14 +17,16 @@ if _ROOT_DIR not in sys.path:
     sys.path.append(_ROOT_DIR)
 
 import json
+import threading
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from engine.runtime import get_root_dir
+from engine.runtime import atomic_write_json, get_root_dir, redact_secrets
 
 HISTORY_REL_PATH = os.path.join("config", "call_history.json")
 MAX_ENTRIES = 100
+_HISTORY_LOCK = threading.Lock()
 
 
 def history_path() -> str:
@@ -46,15 +48,16 @@ def load_history() -> List[Dict[str, Any]]:
 
 
 def _save(entries: List[Dict[str, Any]]) -> bool:
+    return atomic_write_json(history_path(), entries[-MAX_ENTRIES:])
+
+
+def _known_secrets() -> List[str]:
     try:
-        os.makedirs(os.path.dirname(history_path()), exist_ok=True)
-        tmp = history_path() + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(entries[-MAX_ENTRIES:], handle, indent=2, ensure_ascii=False)
-        os.replace(tmp, history_path())
-        return True
+        from engine import provider_config as pc
+        keys = (pc.load_config().get("keys") or {}).values()
+        return [str(v) for v in keys if v]
     except Exception:
-        return False
+        return []
 
 
 def record(provider: str, model: str = "", task_type: str = "", tokens: int = 0,
@@ -62,23 +65,29 @@ def record(provider: str, model: str = "", task_type: str = "", tokens: int = 0,
            calls: int = 1, reported_model: str = "",
            serving_provider: str = "") -> Dict[str, Any]:
     """Catat satu panggilan; hanya metadata, tanpa kunci/header."""
+    secrets = _known_secrets()
+    clean_reason = redact_secrets(str(reason or ""), secrets)[:200]
+    clean_model = redact_secrets(str(model or ""), secrets)[:120]
+    clean_reported = redact_secrets(str(reported_model or ""), secrets)[:120]
+    clean_serving = redact_secrets(str(serving_provider or ""), secrets)[:60]
     entry = {
         "at": datetime.now().replace(microsecond=0).isoformat(sep=" "),
         "epoch": int(time.time()),
         "provider": str(provider or "")[:40],
-        "model": str(model or "")[:120],
+        "model": clean_model,
         "task_type": str(task_type or "")[:40],
         "tokens": int(tokens or 0),
         "status": str(status or "ok")[:24],
         "latency_ms": int(latency_ms or 0),
-        "reason": str(reason or "")[:200],
+        "reason": clean_reason,
         "calls": int(calls or 1),
-        "reported_model": str(reported_model or "")[:120],
-        "serving_provider": str(serving_provider or "")[:60],
+        "reported_model": clean_reported,
+        "serving_provider": clean_serving,
     }
-    entries = load_history()
-    entries.append(entry)
-    _save(entries)
+    with _HISTORY_LOCK:
+        entries = load_history()
+        entries.append(entry)
+        _save(entries)
     return entry
 
 

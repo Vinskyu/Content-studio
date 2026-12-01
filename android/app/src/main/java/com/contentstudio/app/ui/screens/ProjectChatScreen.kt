@@ -71,6 +71,7 @@ private val DS = StudioDesignSystem
 fun ProjectChatScreen(
     project: String,
     branch: String,
+    initialPrompt: String = "",
     onBack: () -> Unit,
     onOpenStage: (StudioStage) -> Unit,
     onOpenAgentPicker: () -> Unit,
@@ -84,15 +85,24 @@ fun ProjectChatScreen(
     val isStreaming by ChatController.isStreaming.collectAsState()
     val thinking by ChatController.thinkingEntries.collectAsState()
     val liveStatus by ChatController.liveStatus.collectAsState()
+    val slowAction by ChatController.slowActionState.collectAsState()
     val agentReady by LinuxRuntimeManager.agentReady.collectAsState()
     val agentStatus by LinuxRuntimeManager.agentStatus.collectAsState()
 
-    var draft by remember { mutableStateOf("") }
+    var draft by remember(branch) { mutableStateOf(com.contentstudio.app.runtime.LocalStore.loadChatDraft(context, branch)) }
     var urls = remember { mutableStateListOf<String>() }
     var projectData by remember { mutableStateOf(StudioProject(name = branch)) }
     var showStageSheet by remember { mutableStateOf(false) }
     var showAgentSheet by remember { mutableStateOf(false) }
+    var initialSent by remember(initialPrompt) { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val isAtBottom by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            last == null || last.index >= (info.totalItemsCount - 2).coerceAtLeast(0)
+        }
+    }
 
     LaunchedEffect(branch, project) {
         LinuxRuntimeManager.setActiveWorkspace(branch)
@@ -109,8 +119,18 @@ fun ProjectChatScreen(
         withContext(Dispatchers.IO) { StudioProjectsRepository.refreshAgents() }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
+    LaunchedEffect(initialPrompt) {
+        val cleanInit = initialPrompt.trim()
+        if (cleanInit.isNotBlank() && !initialSent) {
+            initialSent = true
+            ChatController.sendMessage(cleanInit, branch)
+        }
+    }
+
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
+        if (messages.isNotEmpty() && isAtBottom) {
+            listState.scrollToItem(messages.lastIndex)
+        }
     }
 
     // Status antrean inline di chat (tanpa dialog) + tombol Batal.
@@ -125,9 +145,8 @@ fun ProjectChatScreen(
 
     fun send() {
         val text = draft.trim()
-        if (text.isBlank() || isStreaming || !agentReady) return
+        if (text.isBlank() || isStreaming) return
         val links = urls.toList()
-        // Ke LLM hanya ringkasan DNA (bukan file video). Analisis berjalan di latar.
         val prompt = if (links.isEmpty()) {
             text
         } else {
@@ -137,19 +156,21 @@ fun ProjectChatScreen(
             }
             "$text\n\nReferensi:\n" + summaries.joinToString("\n") { "- $it" }
         }
-        ChatController.sendMessage(prompt, branch)
-        if (links.isNotEmpty()) {
-            scope.launch {
-                val jobId = withContext(Dispatchers.IO) {
-                    StudioProjectsRepository.startReferenceJob(links, branch, projectData.aspectRatio)
-                }
-                if (jobId.isNotBlank()) {
-                    withContext(Dispatchers.IO) { StudioProjectsRepository.awaitReferenceJob(jobId, 45_000L) }
+        if (ChatController.sendMessage(prompt, branch)) {
+            if (links.isNotEmpty()) {
+                scope.launch {
+                    val jobId = withContext(Dispatchers.IO) {
+                        StudioProjectsRepository.startReferenceJob(links, branch, projectData.aspectRatio)
+                    }
+                    if (jobId.isNotBlank()) {
+                        withContext(Dispatchers.IO) { StudioProjectsRepository.awaitReferenceJob(jobId, 45_000L) }
+                    }
                 }
             }
+            draft = ""
+            com.contentstudio.app.runtime.LocalStore.saveChatDraft(context, branch, "")
+            urls.clear()
         }
-        draft = ""
-        urls.clear()
     }
 
     Column(
@@ -246,63 +267,34 @@ fun ProjectChatScreen(
                         } else {
                             StageCards(projectData, onOpenStage)
                             message.hubMeta?.let { meta ->
-                                if (meta.model.isNotBlank()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(DS.Space2)) {
+                                if (meta.model.isNotBlank() || meta.provider.isNotBlank()) {
+                                    val latText = if (meta.latencyMs > 0) "${meta.latencyMs}ms" else "${message.processDurationMs}ms"
+                                    val provLabel = meta.provider.ifBlank { "auto" }
+                                    val modelLabel = meta.model.ifBlank { "default" }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(DS.Space10),
+                                    ) {
                                         Text(
-                                            text = "Model: ${meta.model}",
+                                            text = "$provLabel · $modelLabel · $latText",
                                             style = DS.TypeMeta,
                                             color = DS.TextMuted,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (meta.switchedFrom.isNotBlank()) {
-                                            Text(
-                                                text = "Dialihkan otomatis dari ${meta.switchedFrom}.",
-                                                style = DS.TypeMeta,
-                                                color = DS.AccentDanger,
-                                            )
-                                        }
-                                        if (meta.notice.isNotBlank()) {
-                                            Text(
-                                                text = meta.notice,
-                                                style = DS.TypeMeta,
-                                                color = DS.TextMuted,
-                                            )
-                                        }
-                                        if (meta.action == "disable_auto") {
-                                            StudioTextAction(
-                                                text = meta.actionLabel
-                                                    .ifBlank { "Matikan Auto untuk memilih manual" },
-                                                onClick = { onOpenAgentPicker() },
-                                            )
-                                        }
-                                        if (meta.backupModel) {
-                                            StudioTextAction(
-                                                text = "Tingkatkan dengan model besar",
-                                                onClick = {
-                                                    val lastUser = messages.lastOrNull { it.isUser }?.text
-                                                        ?: return@StudioTextAction
-                                                    ChatController.setHubSelection(
-                                                        "auto",
-                                                        "smart-auto",
-                                                        "high",
-                                                    )
-                                                    ChatController.sendMessage(lastUser, branch)
-                                                },
-                                            )
-                                        }
-                                        val requested = ChatController.hubModel.value
-                                        if (requested.isNotBlank() && requested != "smart-auto" &&
-                                            meta.model.isNotBlank() && requested != meta.model
-                                        ) {
-                                            Text(
-                                                text = "Model dilaporkan berbeda dari yang diminta.",
-                                                style = DS.TypeMeta,
-                                                color = DS.AccentDanger,
-                                            )
-                                        }
-                                        // M3: satu ketukan memakai model lain yang siap, tidak otomatis.
+                                        StudioTextAction(
+                                            text = "Salin",
+                                            onClick = {
+                                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Balasan AI", message.text))
+                                                android.widget.Toast.makeText(context, "Disalin", android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                        )
                                         if (meta.retryProvider.isNotBlank() && meta.retryModel.isNotBlank()) {
                                             StudioTextAction(
-                                                text = "Ulangi dengan model lain",
+                                                text = "Ulangi model lain",
                                                 onClick = {
                                                     val lastUser = messages.lastOrNull { it.isUser }?.text
                                                         ?: return@StudioTextAction
@@ -312,19 +304,7 @@ fun ProjectChatScreen(
                                                         meta.retryProvider,
                                                         meta.retryModel,
                                                     )
-                                                    StudioProjectsRepository.saveAgentSelection(
-                                                        project,
-                                                        meta.retryProvider,
-                                                        meta.retryModel,
-                                                    )
                                                 },
-                                            )
-                                        }
-                                        if (meta.unclassified) {
-                                            Text(
-                                                text = "Model belum diklasifikasi — tidak ada model bertier dari provider siap.",
-                                                style = DS.TypeMeta,
-                                                color = DS.TextMuted,
                                             )
                                         }
                                     }
@@ -346,6 +326,68 @@ fun ProjectChatScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (!isAtBottom && messages.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DS.Space16, vertical = DS.Space4),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(DS.ShapeButton)
+                        .background(DS.BgSurface)
+                        .clickable {
+                            scope.launch { listState.animateScrollToItem(messages.lastIndex) }
+                        }
+                        .padding(horizontal = DS.Space12, vertical = DS.Space6),
+                ) {
+                    Text(text = "Ke bawah", style = DS.TypeMeta, color = DS.TextPrimary)
+                }
+            }
+        }
+
+        slowAction?.let { slow ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DS.BgSurface)
+                    .padding(horizontal = DS.Space16, vertical = DS.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+            ) {
+                Text(
+                    text = slow.message,
+                    style = DS.TypeMeta,
+                    color = DS.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (slow.isStalledPartial) {
+                    StudioTextAction(
+                        text = "Lanjutkan",
+                        onClick = { ChatController.sendMessage("Lanjutkan jawaban sebelumnya.", branch) },
+                    )
+                    StudioTextAction(
+                        text = "Ulangi model lain",
+                        onClick = { showAgentSheet = true },
+                    )
+                } else if (slow.canSwitchModel) {
+                    StudioTextAction(
+                        text = "Ganti Model Cepat",
+                        onClick = {
+                            ChatController.stopStreaming()
+                            showAgentSheet = true
+                        },
+                    )
+                } else {
+                    StudioTextAction(
+                        text = "Hentikan",
+                        onClick = { ChatController.stopStreaming() },
+                    )
                 }
             }
         }
@@ -460,16 +502,19 @@ fun ProjectChatScreen(
                     )
                     BasicTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = {
+                            draft = it
+                            com.contentstudio.app.runtime.LocalStore.saveChatDraft(context, branch, it)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .clip(DS.ShapeInput)
                             .background(DS.BgSurface)
                             .padding(horizontal = DS.Space12, vertical = DS.Space12),
-                        textStyle = DS.TypeBody,
+                        textStyle = DS.TypeBody.copy(color = DS.TextPrimary),
                         cursorBrush = SolidColor(DS.TextPrimary),
                         maxLines = 5,
-                        enabled = agentReady,
+                        enabled = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Default,
@@ -478,7 +523,7 @@ fun ProjectChatScreen(
                             Box {
                                 if (draft.isEmpty()) {
                                     Text(
-                                        text = if (agentReady) "Pesan untuk agen proyek" else "Agen belum siap",
+                                        text = "Tulis pesan untuk agen...",
                                         style = DS.TypeBody,
                                         color = DS.TextMuted,
                                     )
@@ -487,20 +532,39 @@ fun ProjectChatScreen(
                             }
                         },
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(DS.IconButtonSize)
-                            .clip(DS.ShapeButton)
-                            .background(if (draft.isNotBlank() && agentReady && !isStreaming) DS.TextPrimary else DS.BgElevated)
-                            .clickable(enabled = draft.isNotBlank() && agentReady && !isStreaming) { send() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Send,
-                            contentDescription = "Kirim",
-                            tint = if (draft.isNotBlank() && agentReady) DS.TextOnLight else DS.TextMuted,
-                            modifier = Modifier.size(DS.IconSize),
-                        )
+                    if (isStreaming) {
+                        Box(
+                            modifier = Modifier
+                                .size(DS.TouchTarget)
+                                .clip(DS.ShapeButton)
+                                .background(DS.AccentDanger)
+                                .clickable { ChatController.stopStreaming() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Hentikan",
+                                tint = DS.TextOnLight,
+                                modifier = Modifier.size(DS.IconSize),
+                            )
+                        }
+                    } else {
+                        val canSend = draft.isNotBlank()
+                        Box(
+                            modifier = Modifier
+                                .size(DS.TouchTarget)
+                                .clip(DS.ShapeButton)
+                                .background(if (canSend) DS.Accent else DS.BgElevated)
+                                .clickable(enabled = canSend) { send() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Kirim",
+                                tint = if (canSend) DS.TextOnLight else DS.StatusGray,
+                                modifier = Modifier.size(DS.IconSize),
+                            )
+                        }
                     }
                 }
                 if (!agentReady) {

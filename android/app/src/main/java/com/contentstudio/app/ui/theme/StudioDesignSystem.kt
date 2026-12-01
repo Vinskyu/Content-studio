@@ -14,35 +14,36 @@ import androidx.compose.ui.unit.sp
  */
 object StudioDesignSystem {
 
-    // ── Warna: permukaan matte gelap ─────────────────────────────────────────
-    val BgCanvas = Color(0xFF0B0C0E)
-    val BgSurface = Color(0xFF14161A)
-    val BgElevated = Color(0xFF1C1F25)
-    val BgPressed = Color(0xFF23272F)
-    val DividerSubtle = Color(0xFF23262D)
-    val DividerStrong = Color(0xFF32363F)
+    // ── Warna: Light Mode Flat Minimalis ─────────────────────────────────────
+    val BgCanvas = Color(0xFFF7F8FA)
+    val BgSurface = Color(0xFFFFFFFF)
+    val BgElevated = Color(0xFFF1F3F6)
+    val BgPressed = Color(0xFFE9ECF0)
+    val DividerSubtle = Color(0xFFE4E6EB)
+    val DividerStrong = Color(0xFFD0D4DC)
 
     // ── Warna: teks ──────────────────────────────────────────────────────────
-    val TextPrimary = Color(0xFFF2F4F8)
-    val TextSecondary = Color(0xFF9AA1AC)
-    val TextMuted = Color(0xFF666D7A)
-    val TextOnLight = Color(0xFF0B0C0E)
+    val TextPrimary = Color(0xFF111315)
+    val TextSecondary = Color(0xFF4B5563)
+    val TextMuted = Color(0xFF687076)
+    val TextOnLight = Color(0xFFFFFFFF)
 
-    // ── Warna: aksen semantik ────────────────────────────────────────────────
-    val Accent = Color(0xFF5E81AC)
-    val AccentSoft = Color(0xFF17222F)
-    val AccentSuccess = Color(0xFF4ADE80)
-    val AccentDanger = Color(0xFFF87171)
-    val AccentWarn = Color(0xFFFBBF24)
-    val DangerSurface = Color(0xFF2A1416)
+    // ── Warna: aksen semantik nyata ──────────────────────────────────────────
+    val Accent = Color(0xFF111315)
+    val AccentSoft = Color(0xFFF1F3F6)
+    val AccentSuccess = Color(0xFF16A34A)
+    val AccentDanger = Color(0xFFDC2626)
+    val AccentWarn = Color(0xFFD97706)
+    val StatusGray = Color(0xFF9CA3AF)
+    val DangerSurface = Color(0xFFFEF2F2)
 
-    // ── Bentuk: radius tegas, tanpa bayangan ─────────────────────────────────
-    val ShapeMicro = RoundedCornerShape(4.dp)
+    // ── Bentuk: radius kecil 6dp-8dp, flat tanpa bayangan ────────────────────
+    val ShapeMicro = RoundedCornerShape(6.dp)
     val ShapeInner = RoundedCornerShape(6.dp)
     val ShapeButton = RoundedCornerShape(8.dp)
-    val ShapeInput = RoundedCornerShape(10.dp)
-    val ShapeCard = RoundedCornerShape(12.dp)
-    val ShapeSheet = RoundedCornerShape(16.dp)
+    val ShapeInput = RoundedCornerShape(8.dp)
+    val ShapeCard = RoundedCornerShape(8.dp)
+    val ShapeSheet = RoundedCornerShape(12.dp)
     val ShapeMedia = RoundedCornerShape(8.dp)
 
     // ── Jarak ────────────────────────────────────────────────────────────────
@@ -61,20 +62,20 @@ object StudioDesignSystem {
     val Space32 = 32.dp
 
     // ── Ukuran tetap ─────────────────────────────────────────────────────────
-    val CardRadius = 12.dp
+    val CardRadius = 8.dp
     val BottomBarHeight = 56.dp
     val TouchTarget = 48.dp
     val CoverAspect = 4f / 5f
-    val TopBarHeight = 52.dp
+    val TopBarHeight = 56.dp
     val TabStripHeight = 40.dp
     val RowHeight = 56.dp
-    val ButtonHeight = 44.dp
-    val IconButtonSize = 36.dp
+    val ButtonHeight = 48.dp
+    val IconButtonSize = 48.dp
     val IconSize = 20.dp
     val IconSizeSmall = 16.dp
-    val DotSize = 7.dp
+    val DotSize = 8.dp
     val AvatarSize = 30.dp
-    val DividerThickness = 0.5.dp
+    val DividerThickness = 1.dp
     val MediaTileAspect = 0.75f
     val BubbleMaxWidth = 300.dp
     val AttachmentChipMaxWidth = 120.dp
@@ -83,10 +84,10 @@ object StudioDesignSystem {
     val SelectionBoxSize = 18.dp
     val SelectionIconSize = 12.dp
     val SheetMaxHeight = 420.dp
-    val SmallButtonHeight = 38.dp
+    val SmallButtonHeight = 48.dp
     val SheetHandleWidth = 32.dp
     val SheetHandleHeight = 3.dp
-    val ProgressHeight = 4.dp
+    val ProgressHeight = 6.dp
     val LogPanelHeight = 180.dp
 
     // ── Tipografi terapan ────────────────────────────────────────────────────

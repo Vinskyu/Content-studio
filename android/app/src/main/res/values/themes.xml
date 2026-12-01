@@ -1,7 +1,8 @@
 <resources>
-    <style name="Theme.ContentStudio" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#111113</item>
-        <item name="android:navigationBarColor">#111113</item>
-        <item name="android:windowBackground">#111113</item>
+    <style name="Theme.ContentStudio" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F7F8FA</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowBackground">#F7F8FA</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

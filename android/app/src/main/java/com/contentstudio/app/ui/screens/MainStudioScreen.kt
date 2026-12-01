@@ -33,12 +33,11 @@ sealed interface StudioNavState {
     data class Tab(val tab: StudioRootTab) : StudioNavState
     data class Project(val name: String) : StudioNavState
     data class Branch(val project: String, val branch: String) : StudioNavState
-    data class IdeaThread(
-        val idea: String,
-        val urls: List<String> = emptyList(),
-        val projectHint: String = "",
-        val niche: String = "",
-        val draftId: String = "",
+    data class ChatRoom(
+        val project: String,
+        val branch: String,
+        val initialPrompt: String = "",
+        val format: String = "",
     ) : StudioNavState
     data class Script(val name: String) : StudioNavState
     data class Scenes(val name: String) : StudioNavState
@@ -54,7 +53,6 @@ sealed interface StudioNavState {
     ) : StudioNavState
     data object ApiKeys : StudioNavState
     data object CallHistory : StudioNavState
-    data object Extensions : StudioNavState
     data object AgentDiagnostics : StudioNavState
 }
 
@@ -139,9 +137,11 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                 open(StudioNavState.Project(project))
                             }
                         },
-                        onOpenIdea = { idea, urls, project, draftId ->
-                            open(StudioNavState.IdeaThread(idea, urls, project, draftId = draftId))
+                        onOpenChat = { prompt, workspace, format ->
+                            val targetName = workspace.ifBlank { "Ruang Chat" }
+                            open(StudioNavState.ChatRoom(targetName, workspace, prompt, format))
                         },
+                        onOpenApiKeys = { open(StudioNavState.ApiKeys) },
                     )
 
                     StudioRootTab.GALLERY -> GalleryScreen(
@@ -156,18 +156,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                         onBack = null,
                         onOpenApiKeys = { open(StudioNavState.ApiKeys) },
                         onOpenCallHistory = { open(StudioNavState.CallHistory) },
-                        onOpenExtensions = { open(StudioNavState.Extensions) },
                         onOpenAgentDiagnostics = { open(StudioNavState.AgentDiagnostics) },
-                        onOpenVoiceover = {
-                            open(
-                                StudioNavState.Voiceover(
-                                    activeWorkspace.ifBlank {
-                                        com.contentstudio.app.runtime.StudioRepository.workspaces.value
-                                            .firstOrNull()?.name.orEmpty()
-                                    },
-                                ),
-                            )
-                        },
                         onSelectTab = { openTab(it) },
                     )
                 }
@@ -190,14 +179,14 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     },
                 )
 
-                is StudioNavState.IdeaThread -> IdeaThreadScreen(
-                    initialIdea = state.idea,
-                    initialUrls = state.urls,
-                    projectHint = state.projectHint,
-                    niche = state.niche,
-                    draftId = state.draftId,
+                is StudioNavState.ChatRoom -> ProjectChatScreen(
+                    project = state.project,
+                    branch = state.branch,
+                    initialPrompt = state.initialPrompt,
                     onBack = { stack.removeAt(stack.lastIndex) },
-                    onOpenBranch = { project, branch -> openBranch(project, branch) },
+                    onOpenStage = { stage -> openStage(stage, state.branch) },
+                    onOpenAgentPicker = { open(StudioNavState.AgentDiagnostics) },
+                    onOpenApiKeys = { open(StudioNavState.ApiKeys) },
                 )
 
                 is StudioNavState.Script -> ScriptScreen(
@@ -264,10 +253,6 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 )
 
                 StudioNavState.CallHistory -> CallHistoryScreen(
-                    onBack = { stack.removeAt(stack.lastIndex) },
-                )
-
-                StudioNavState.Extensions -> ExtensionsScreen(
                     onBack = { stack.removeAt(stack.lastIndex) },
                 )
 

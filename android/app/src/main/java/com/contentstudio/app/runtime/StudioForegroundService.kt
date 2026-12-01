@@ -17,6 +17,41 @@ class StudioForegroundService : Service() {
         private const val CHANNEL_ID = "contentstudio_runtime"
         private const val NOTIFICATION_ID = 101
         private const val DRAIN_INTERVAL_MS = 15_000L
+
+        fun updateProgressNotification(
+            context: android.content.Context,
+            title: String,
+            text: String,
+            progressPct: Int = -1,
+        ) {
+            try {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                val launchIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val pendingIntent = PendingIntent.getActivity(
+                    context,
+                    0,
+                    launchIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(context, CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(context)
+                }
+                builder.setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setOngoing(true)
+                    .setContentIntent(pendingIntent)
+                if (progressPct in 0..100) {
+                    builder.setProgress(100, progressPct, false)
+                }
+                manager.notify(NOTIFICATION_ID, builder.build())
+            } catch (_: Exception) {}
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

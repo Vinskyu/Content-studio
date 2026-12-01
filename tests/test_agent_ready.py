@@ -124,7 +124,8 @@ class AgentReadyTest(unittest.TestCase):
         self.assertEqual(result.get("cause"), "no_credentials")
         meta = result.get("meta") or {}
         self.assertEqual(meta.get("action"), "open_api_keys")
-        self.assertIn("Antigravity", meta.get("notice", ""))
+        self.assertIn("API Keys", meta.get("notice", ""))
+        self.assertNotIn("Antigravity", meta.get("notice", ""))
         self.assertEqual(rq.list_items([rq.WAITING]), [])
 
     def test_k3_key_without_models_is_a_permanent_cause(self):

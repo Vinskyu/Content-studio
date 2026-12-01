@@ -78,7 +78,7 @@
     "wait_jitter_seconds": 0.5,
     "max_wait_seconds": 120
   },
-  "cooldown_seconds": 600,
+  "cooldown_seconds": 180,
   "limits": {
     "max_concurrent": 2,
     "max_per_minute": 30

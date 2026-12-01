@@ -85,6 +85,7 @@ class ProviderFlowTest(unittest.TestCase):
             "CONTENTSTUDIO_IMAGE_OFFLINE": "1",
             "CONTENTSTUDIO_DISABLE_PROBE": "1",
             "CONTENTSTUDIO_BOOT_REFRESH": "0",
+            "CONTENTSTUDIO_DEBUG": "1",
             "CONTENTSTUDIO_BASE_URL_KILO": cls.gateway.base_url,
         })
         cls.proc = subprocess.Popen([cls.node, BRIDGE], env=env,

@@ -101,6 +101,7 @@ class BridgeHttpTest(unittest.TestCase):
             # Tes ini menguji "belum ada agen siap": jangan biarkan provider
             # tanpa kunci (Kilo) mengambil katalog dari jaringan nyata.
             "CONTENTSTUDIO_BOOT_REFRESH": "0",
+            "CONTENTSTUDIO_DEBUG": "1",
             "CONTENTSTUDIO_BASE_URL_KILO": "http://127.0.0.1:9/v1",
         })
         cls.proc = subprocess.Popen(
@@ -248,8 +249,7 @@ class BridgeHttpTest(unittest.TestCase):
         elapsed = time.time() - started
         self.assertLess(elapsed, 20, "penyiapan agen wajib berbatas 20 detik")
         steps = [e.get("step") for e in events if e.get("type") == "status"]
-        self.assertIn("Memeriksa login Antigravity", steps)
-        self.assertIn("Memeriksa kunci API", steps)
+        self.assertIn("Menyiapkan mesin...", steps)
         errors = [e for e in events if e.get("type") == "error"]
         self.assertTrue(errors, events)
         self.assertEqual(errors[-1].get("action"), "open_api_keys")

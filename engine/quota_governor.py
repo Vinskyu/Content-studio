@@ -99,6 +99,7 @@ def default_state() -> Dict[str, Any]:
     return {
         "version": 1,
         "providers": {},
+        "model_cooldowns": {},
         "storm": {"failures": [], "paused_until": 0.0, "events": []},
         "minute": {"window_start": 0.0, "count": 0},
         "sticky": {},
@@ -118,6 +119,10 @@ def load_state() -> Dict[str, Any]:
     if isinstance(data, dict):
         if isinstance(data.get("providers"), dict):
             state["providers"] = data["providers"]
+        if isinstance(data.get("model_cooldowns"), dict):
+            state["model_cooldowns"] = {
+                str(k): float(v or 0.0) for k, v in data["model_cooldowns"].items()
+            }
         if isinstance(data.get("storm"), dict):
             state["storm"].update({
                 "failures": list(data["storm"].get("failures") or []),
@@ -136,12 +141,8 @@ def load_state() -> Dict[str, Any]:
 
 def save_state(state: Dict[str, Any]) -> bool:
     try:
-        os.makedirs(os.path.dirname(state_path()), exist_ok=True)
-        tmp = state_path() + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(state, handle, indent=2, ensure_ascii=False)
-        os.replace(tmp, state_path())
-        return True
+        from engine.runtime import atomic_write_json
+        return atomic_write_json(state_path(), state)
     except Exception:
         return False
 
@@ -175,17 +176,34 @@ def reset_runtime_memory() -> None:
 
 # ── Status kesehatan & cooldown ──────────────────────────────────────────────
 
-def cooldown_remaining(provider: str, state: Optional[Dict[str, Any]] = None) -> int:
+def _pair_key(provider: str, model: str = "") -> str:
+    pid = str(provider or "").lower().strip()
+    mid = str(model or "").strip()
+    return f"{pid}:{mid}" if mid else pid
+
+
+def cooldown_remaining(provider: str, state: Optional[Dict[str, Any]] = None, model: str = "") -> int:
     state = state or load_state()
-    row = _provider_state(state, provider)
-    return max(0, int(float(row.get("cooldown_until") or 0) - time.time()))
+    now = time.time()
+    pid = str(provider or "").lower().strip()
+    row = _provider_state(state, pid)
+    prov_rem = max(0, int(float(row.get("cooldown_until") or 0) - now))
+    mc = state.get("model_cooldowns") or {}
+    if model:
+        pair_rem = max(0, int(float(mc.get(_pair_key(pid, model)) or 0) - now))
+        return max(pair_rem, prov_rem)
+    any_model_rem = max(
+        (max(0, int(float(v or 0) - now)) for k, v in mc.items() if k.startswith(f"{pid}:")),
+        default=0,
+    )
+    return max(prov_rem, any_model_rem)
 
 
-def is_available(provider: str, state: Optional[Dict[str, Any]] = None) -> bool:
+def is_available(provider: str, state: Optional[Dict[str, Any]] = None, model: str = "") -> bool:
     state = state or load_state()
     if float(state["storm"].get("paused_until") or 0) > time.time():
         return False
-    return cooldown_remaining(provider, state) == 0
+    return cooldown_remaining(provider, state, model=model) == 0
 
 
 def storm_paused(state: Optional[Dict[str, Any]] = None) -> bool:
@@ -197,13 +215,18 @@ def _storm_wait(state: Dict[str, Any]) -> int:
     return max(0, int(float(state["storm"].get("paused_until") or 0) - time.time()))
 
 
-def _note_failure(state: Dict[str, Any], provider: str, status: int, message: str) -> None:
+def _note_failure(state: Dict[str, Any], provider: str, status: int, message: str,
+                  latency_ms: float = 15000.0) -> None:
     now = time.time()
     row = _provider_state(state, provider)
     row["failures"] = int(row.get("failures") or 0) + 1
     row["last_status"] = int(status or 0)
     row["last_provider_error"] = str(message or "")[:200]
     row["health"] = "degraded"
+    # Penalti EWMA latensi agar pasangan yang gagal turun prioritasnya.
+    ewma = float(row.get("latency_ewma_ms") or 0.0)
+    penalty = max(float(latency_ms or 0.0), 15000.0)
+    row["latency_ewma_ms"] = round(penalty if ewma <= 0 else (ewma * 0.7 + penalty * 0.3), 1)
     storm = state["storm"]
     failures = [float(t) for t in storm.get("failures") or []]
     policy = model_policy.storm_policy()
@@ -219,13 +242,15 @@ def _note_failure(state: Dict[str, Any], provider: str, status: int, message: st
         storm["failures"] = []
 
 
-def _note_success(state: Dict[str, Any], provider: str, latency_ms: float) -> None:
+def _note_success(state: Dict[str, Any], provider: str, latency_ms: float, model: str = "") -> None:
     row = _provider_state(state, provider)
     row["successes"] = int(row.get("successes") or 0) + 1
     row["health"] = "ok"
     row["last_status"] = 200
     row["cooldown_until"] = 0.0
     row["next_allowed_at"] = 0.0
+    if model:
+        state.setdefault("model_cooldowns", {}).pop(_pair_key(provider, model), None)
     ewma = float(row.get("latency_ewma_ms") or 0.0)
     row["latency_ewma_ms"] = round(latency_ms if ewma <= 0 else (ewma * 0.7 + latency_ms * 0.3), 1)
     pacing = model_policy.pacing()
@@ -235,8 +260,8 @@ def _note_success(state: Dict[str, Any], provider: str, latency_ms: float) -> No
         row["rate_per_minute"] = round(min(initial, rate + initial * pacing["increase_per_success"]), 2)
 
 
-def _note_throttled(state: Dict[str, Any], provider: str, retry_after: int = 0) -> int:
-    """AIMD: laju turun setengah, cooldown mengikuti Retry-After atau kebijakan."""
+def _note_throttled(state: Dict[str, Any], provider: str, retry_after: int = 0, model: str = "") -> int:
+    """AIMD: laju turun setengah, cooldown pada pasangan (provider, model)."""
     row = _provider_state(state, provider)
     pacing = model_policy.pacing()
     initial = float(row.get("initial_rate_per_minute") or 0)
@@ -244,15 +269,23 @@ def _note_throttled(state: Dict[str, Any], provider: str, retry_after: int = 0) 
     floor = initial * pacing["min_rate_ratio"] if initial else 1.0
     row["rate_per_minute"] = round(max(floor, rate * pacing["decrease_factor"]), 2)
     wait = int(retry_after or model_policy.cooldown_seconds())
-    row["cooldown_until"] = time.time() + max(1, wait)
+    until = time.time() + max(1, wait)
+    if model:
+        state.setdefault("model_cooldowns", {})[_pair_key(provider, model)] = until
+    else:
+        row["cooldown_until"] = until
     row["health"] = "cooling"
     return max(1, wait)
 
 
-def _note_circuit_open(state: Dict[str, Any], provider: str) -> int:
+def _note_circuit_open(state: Dict[str, Any], provider: str, model: str = "") -> int:
     row = _provider_state(state, provider)
     wait = model_policy.cooldown_seconds()
-    row["cooldown_until"] = time.time() + max(1, wait)
+    until = time.time() + max(1, wait)
+    if model:
+        state.setdefault("model_cooldowns", {})[_pair_key(provider, model)] = until
+    else:
+        row["cooldown_until"] = until
     row["health"] = "cooling"
     return max(1, wait)
 
@@ -477,20 +510,32 @@ def _record_history(provider: str, model: str, task_type: str, tokens: int,
 
 
 def classify(exc: Exception) -> Dict[str, Any]:
+    import socket
+    from engine.runtime import redact_secrets
     status = int(getattr(exc, "status", 0) or 0)
     retry_after = int(getattr(exc, "retry_after", 0) or 0)
     offline = bool(getattr(exc, "offline", False))
-    text = str(exc) or exc.__class__.__name__
+    text = redact_secrets(str(exc) or exc.__class__.__name__)
+    low = text.lower()
     if status in NON_RETRYABLE_STATUS:
         return {"action": "fail", "status": status, "reason": text[:200]}
     if status == 429:
         return {"action": "switch", "status": status, "retry_after": retry_after,
                 "reason": "batas laju provider"}
     if status == 0 and not retry_after:
-        if offline or isinstance(exc, (ConnectionError, OSError, TimeoutError)) \
-                or "koneksi" in text.lower() or "connection" in text.lower():
+        is_local_net = (
+            offline
+            or isinstance(exc, (ConnectionError, socket.gaierror))
+            or (isinstance(exc, OSError) and not isinstance(exc, TimeoutError) and "ttft" not in low)
+            or any(k in low for k in (
+                "koneksi", "connection", "name resolution", "nodename",
+                "dns", "network is unreachable", "no route to host",
+                "offline", "failed to resolve",
+            ))
+        )
+        if is_local_net:
             return {"action": "offline", "status": 0, "reason": text[:200]}
-        if "timeout" in text.lower():
+        if isinstance(exc, TimeoutError) or "timeout" in low or "timed out" in low or "ttft" in low:
             return {"action": "switch", "status": 0, "retry_after": retry_after,
                     "reason": "tenggat provider terlampaui"}
         return {"action": "fail", "status": 0, "reason": text[:200]}
@@ -518,12 +563,13 @@ def _billing_failure(exc: Exception) -> bool:
 def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dict[str, Any]],
         *, task_type: str = "fast_chat", manual: bool = False, allow_fallback: bool = True,
         conversation_id: str = "", deadline_seconds: Optional[float] = None,
-        require_free: bool = False, max_calls_limit: Optional[int] = None) -> Dict[str, Any]:
+        require_free: bool = False, max_calls_limit: Optional[int] = None,
+        bypass_cooldown: bool = False) -> Dict[str, Any]:
     """Jalankan satu permintaan lewat gerbang; kembalikan hasil + jejak keputusan.
 
     `require_free` dipakai mode Auto gratis: kandidat berbayar/belum terbukti
-    dilewati, pindah dibatasi SATU kali, dan kuota menipis menurunkan satu
-    tingkat pemikiran sebelum mempertimbangkan pindah provider.
+    dilewati, pindah mengikuti `max_provider_switches` dari models_policy.json.
+    `bypass_cooldown` dipakai tombol manual Coba lagi agar menembus cooldown.
     """
     if not candidates:
         raise GovernorBusy("Belum ada agen siap; permintaan bisa menunggu otomatis.",
@@ -531,10 +577,10 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
     deadline = time.time() + float(deadline_seconds or model_policy.deadline_seconds())
     max_calls = model_policy.max_calls_per_request() or 1
     if max_calls_limit:
-        max_calls = min(max_calls, max(1, int(max_calls_limit)))
-    if require_free:
-        # Auto gratis: satu panggilan awal + satu pindah, lalu antrean.
-        max_calls = min(max_calls, 2)
+        max_calls = max(1, int(max_calls_limit))
+    elif require_free:
+        switches = int(model_policy.queue_policy().get("max_provider_switches") or 1)
+        max_calls = max(1, 1 + max(0, switches))
     if manual or not allow_fallback:
         candidates = candidates[:1]
 
@@ -551,15 +597,16 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
         if time.time() >= deadline:
             raise GovernorBusy("Tenggat permintaan habis.", wait_seconds=0)
 
-        state = load_state()
+        with _LOCK:
+            state = load_state()
         paused = _storm_wait(state)
-        if paused and not manual:
+        if paused and not manual and not bypass_cooldown:
             raise GovernorBusy(
                 f"Mode aman aktif setelah badai kegagalan; coba lagi sekitar {paused} detik.",
                 wait_seconds=paused,
             )
 
-        candidate = _next_candidate(candidates, failed_providers, state, manual)
+        candidate = _next_candidate(candidates, failed_providers, state, manual or bypass_cooldown)
         if candidate is None:
             if retry_after_wait or not manual:
                 candidate = _waiting_candidate(candidates, failed_providers, state, deadline)
@@ -568,7 +615,8 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
             retry_after_wait = True
 
         provider = str(candidate.get("provider") or "")
-        if require_free and not model_ledger.auto_eligible(provider, str(candidate.get("model") or "")):
+        model_id = str(candidate.get("model") or "")
+        if require_free and not model_ledger.auto_eligible(provider, model_id):
             # Berbayar, ditagih akun, atau perlu dicurigai: tidak pernah dipanggil Auto.
             failed_providers.append(provider)
             continue
@@ -580,13 +628,14 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
             if threshold and used_percent >= (100.0 - threshold):
                 candidate["thinking"] = model_policy.downgrade_level(candidate["thinking"])
                 candidate["thinking_downgraded"] = True
-        if cooldown_remaining(provider, state) > 0 and not manual:
+        pair_cd = 0 if bypass_cooldown else cooldown_remaining(provider, state, model=model_id)
+        if pair_cd > 0 and not manual:
             failed_providers.append(provider)
             continue
-        if cooldown_remaining(provider, state) > 0 and manual:
+        if pair_cd > 0 and manual:
             raise GovernorBusy(
                 f"Menunggu {provider}, lanjut otomatis.",
-                wait_seconds=cooldown_remaining(provider, state), provider=provider,
+                wait_seconds=pair_cd, provider=provider,
             )
 
         if str(candidate.get("kind") or "") != "cli":
@@ -599,9 +648,10 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
             raise GovernorBusy("Antrean panggilan penuh; permintaan menunggu.",
                                wait_seconds=model_policy.queue_policy()["poll_seconds"])
         try:
-            state = load_state()
-            _reserve_minute_slot(state)
-            save_state(state)
+            with _LOCK:
+                state = load_state()
+                _reserve_minute_slot(state)
+                save_state(state)
             started = time.time()
             calls += 1
             try:
@@ -610,10 +660,8 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                 latency_ms = (time.time() - started) * 1000.0
                 last_error = exc
                 decision = classify(exc)
-                state = load_state()
                 if decision["action"] == "offline":
-                    # Tanpa jaringan: tunda, bukan kegagalan provider.
-                    save_state(state)
+                    # Tanpa jaringan / DNS lokal: tunda, JANGAN sentuh cooldown.
                     raise GovernorBusy(
                         "Tidak ada koneksi ke provider; permintaan ditunda.",
                         wait_seconds=model_policy.queue_policy()["poll_seconds"], provider=provider,
@@ -621,10 +669,9 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                 if _billing_failure(exc):
                     # Bukan kegagalan provider: tandai persisten, keluarkan dari Auto,
                     # dan hitung sebagai satu-satunya pindah yang diizinkan.
-                    model_ledger.mark_paid_for_account(provider, str(candidate.get("model") or ""),
+                    model_ledger.mark_paid_for_account(provider, model_id,
                                                        str(decision["reason"])[:160])
-                    save_state(state)
-                    _record_history(provider, str(candidate.get("model") or ""), task_type,
+                    _record_history(provider, model_id, task_type,
                                     0, "billing", int(latency_ms),
                                     "tidak gratis untuk akun ini", calls)
                     failed_providers.append(provider)
@@ -632,25 +679,26 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                     if manual or not allow_fallback:
                         raise GovernorError(
                             decision["status"] or 402,
-                            f"Model {candidate.get('model')} tidak gratis untuk akun ini: {decision['reason']}",
+                            f"Model {model_id} tidak gratis untuk akun ini: {decision['reason']}",
                             provider=provider,
                         ) from exc
                     continue
                 if decision["action"] == "fail":
-                    save_state(state)
                     raise GovernorError(
                         decision["status"], decision["reason"], provider=provider,
                         retry_after=int(getattr(exc, "retry_after", 0) or 0),
                     ) from exc
-                _record_history(provider, str(candidate.get("model") or ""), task_type,
+                _record_history(provider, model_id, task_type,
                                 0, str(decision["status"]), int(latency_ms),
                                 decision["reason"], calls)
-                _note_failure(state, provider, decision["status"], decision["reason"])
-                if decision["status"] == 429:
-                    _note_throttled(state, provider, decision.get("retry_after") or 0)
-                else:
-                    _note_circuit_open(state, provider)
-                save_state(state)
+                with _LOCK:
+                    state = load_state()
+                    _note_failure(state, provider, decision["status"], decision["reason"], latency_ms=latency_ms)
+                    if decision["status"] == 429:
+                        _note_throttled(state, provider, decision.get("retry_after") or 0, model=model_id)
+                    else:
+                        _note_circuit_open(state, provider, model=model_id)
+                    save_state(state)
                 failed_providers.append(provider)
                 switched_from = switched_from or provider
                 if manual or not allow_fallback:
@@ -661,9 +709,10 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                 continue
 
             latency_ms = (time.time() - started) * 1000.0
-            state = load_state()
-            _note_success(state, provider, latency_ms)
-            save_state(state)
+            with _LOCK:
+                state = load_state()
+                _note_success(state, provider, latency_ms, model=model_id)
+                save_state(state)
             reported_model = str(result.get("reported_model") or "")
             serving_provider = str(result.get("serving_provider") or "")
             mismatch = bool(reported_model and candidate.get("model")
@@ -793,9 +842,10 @@ def _next_candidate(candidates: List[Dict[str, Any]], failed_providers: List[str
                     state: Dict[str, Any], manual: bool) -> Optional[Dict[str, Any]]:
     for candidate in candidates:
         provider = str(candidate.get("provider") or "")
+        model_id = str(candidate.get("model") or "")
         if provider in failed_providers:
             continue  # dilarang mengulang model/provider yang baru gagal
-        if cooldown_remaining(provider, state) > 0 and not manual:
+        if cooldown_remaining(provider, state, model=model_id) > 0 and not manual:
             continue
         return candidate
     return None
@@ -809,9 +859,10 @@ def _waiting_candidate(candidates: List[Dict[str, Any]], failed_providers: List[
     best_wait = None
     for candidate in candidates:
         provider = str(candidate.get("provider") or "")
+        model_id = str(candidate.get("model") or "")
         if provider in failed_providers:
             continue
-        wait = cooldown_remaining(provider, state)
+        wait = cooldown_remaining(provider, state, model=model_id)
         if best_wait is None or wait < best_wait:
             best, best_wait = candidate, wait
     if best is None or best_wait is None:

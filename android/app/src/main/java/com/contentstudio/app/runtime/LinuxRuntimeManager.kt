@@ -384,6 +384,27 @@ object LinuxRuntimeManager {
     private val _uiSyncVersion = MutableStateFlow(0L)
     val uiSyncVersion: StateFlow<Long> = _uiSyncVersion.asStateFlow()
 
+    private val _setupProgress = MutableStateFlow(0f)
+    val setupProgress: StateFlow<Float> = _setupProgress.asStateFlow()
+
+    private val _setupProgressText = MutableStateFlow("0%")
+    val setupProgressText: StateFlow<String> = _setupProgressText.asStateFlow()
+
+    private val _runtimeCheckedOk = MutableStateFlow(false)
+    val runtimeCheckedOk: StateFlow<Boolean> = _runtimeCheckedOk.asStateFlow()
+
+    private val _coreCheckedOk = MutableStateFlow(false)
+    val coreCheckedOk: StateFlow<Boolean> = _coreCheckedOk.asStateFlow()
+
+    private val _coreSha256 = MutableStateFlow("")
+    val coreSha256: StateFlow<String> = _coreSha256.asStateFlow()
+
+    @Volatile var activeRequestsCount: Int = 0
+    @Volatile var isDownloadingMedia: Boolean = false
+    @Volatile var isRenderingMedia: Boolean = false
+    @Volatile var isAuthInProgressFlag: Boolean = false
+    private var idleSleepJob: kotlinx.coroutines.Job? = null
+
     private fun incrementUiSyncVersion() {
         _uiSyncVersion.value = _uiSyncVersion.value + 1L
     }
@@ -405,6 +426,11 @@ object LinuxRuntimeManager {
         val bionicOpt = if (File(bionicCompat).exists()) " -r $bionicCompat" else ""
         val opensslConf = "${paths.prefixDir}/etc/tls/openssl.cnf"
         val opensslOpt = if (File(opensslConf).exists()) "--openssl-config=$opensslConf " else ""
+        val isDebug = try {
+            com.contentstudio.app.BuildConfig.DEBUG
+        } catch (_: Throwable) {
+            false
+        }
 
         return mapOf(
             "PREFIX" to paths.prefixDir,
@@ -433,6 +459,9 @@ object LinuxRuntimeManager {
             "npm_config_prefix" to paths.prefixDir,
             "NO_BROWSER" to "true",
             "CONTAINER" to "1",
+            "CONTENTSTUDIO_ENV" to if (isDebug) "debug" else "production",
+            "CONTENTSTUDIO_DEBUG" to if (isDebug) "1" else "0",
+            "CONTENTSTUDIO_CORE_SHA256" to _coreSha256.value,
         )
     }
 
@@ -571,30 +600,222 @@ object LinuxRuntimeManager {
         }
     }
 
+    fun computeAssetSha256(context: Context, assetName: String): String {
+        return try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            context.assets.open(assetName).use { input ->
+                val buf = ByteArray(16 * 1024)
+                var read = input.read(buf)
+                while (read != -1) {
+                    digest.update(buf, 0, read)
+                    read = input.read(buf)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun assetSizeBytes(context: Context, assetName: String): Long {
+        return try {
+            context.assets.openFd(assetName).use { it.length }
+        } catch (_: Exception) {
+            try {
+                context.assets.open(assetName).use { input ->
+                    var total = 0L
+                    val buf = ByteArray(16 * 1024)
+                    var r = input.read(buf)
+                    while (r != -1) {
+                        total += r
+                        r = input.read(buf)
+                    }
+                    total
+                }
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+
+    private fun verifyPythonExec(context: Context): Boolean {
+        val paths = BootstrapInstaller.getPaths(context)
+        val py3 = File(paths.prefixDir, "bin/python3")
+        val py = File(paths.prefixDir, "bin/python")
+        val bin = when {
+            py3.exists() -> py3
+            py.exists() -> py
+            else -> return false
+        }
+        return runBinary(context, bin.absolutePath, listOf("--version")) == 0
+    }
+
+    private fun runCoreSmokeTest(context: Context, coreDir: File): Boolean {
+        val paths = BootstrapInstaller.getPaths(context)
+        val py3 = File(paths.prefixDir, "bin/python3")
+        val py = File(paths.prefixDir, "bin/python")
+        val bin = when {
+            py3.exists() -> py3
+            py.exists() -> py
+            else -> return false
+        }
+        return try {
+            val env = buildEnvironment(paths).toMutableMap()
+            env["PYTHONPATH"] = coreDir.absolutePath
+            env["CONTENTSTUDIO_ROOT"] = coreDir.absolutePath
+            val pb = ProcessBuilder(bin.absolutePath, "-c", "import engine.llm_hub, engine.provider_config")
+            pb.environment().clear()
+            pb.environment().putAll(env)
+            pb.directory(coreDir)
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            proc.inputStream.bufferedReader().readText()
+            proc.waitFor() == 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Verifikasi fisik nyata: bukan flag dan bukan sekadar exists(). */
+    fun isPhysicallyReady(context: Context): Boolean {
+        return try {
+            val paths = BootstrapInstaller.getPaths(context)
+            val coreDir = File(paths.homeDir, "ContentStudio")
+            val shaMarker = File(coreDir, ".core_sha256")
+            val expectedSha = computeAssetSha256(context, "studio-core.zip")
+            if (_coreSha256.value.isBlank() && expectedSha.isNotBlank()) {
+                _coreSha256.value = expectedSha
+            }
+            val runtimeOk = BootstrapInstaller.isBootstrapInstalled(context) &&
+                verifyNodeExec(context) &&
+                verifyPythonExec(context)
+            _runtimeCheckedOk.value = runtimeOk
+            if (!runtimeOk) return false
+
+            val installedSha = if (shaMarker.exists()) shaMarker.readText().trim() else ""
+            if (expectedSha.isNotBlank() && installedSha != expectedSha) {
+                // Pembaruan APK: runtime valid tapi hash studio-core.zip berubah.
+                return false
+            }
+            val smokeOk = File(coreDir, "engine/llm_hub.py").exists() && runCoreSmokeTest(context, coreDir)
+            _coreCheckedOk.value = smokeOk
+            if (smokeOk) {
+                _isReady.value = true
+            }
+            smokeOk
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun checkStorageSpace(context: Context) {
+        val bootstrapBytes = assetSizeBytes(context, "bootstrap-aarch64.zip").coerceAtLeast(24L * 1024L * 1024L)
+        val coreBytes = assetSizeBytes(context, "studio-core.zip").coerceAtLeast(2L * 1024L * 1024L)
+        val requiredBytes = ((bootstrapBytes + coreBytes) * 2.5).toLong()
+        val stat = android.os.StatFs(context.filesDir.absolutePath)
+        val availBytes = stat.availableBytes
+        if (availBytes < requiredBytes) {
+            val reqMb = (requiredBytes / (1024.0 * 1024.0)).toInt()
+            val availMb = (availBytes / (1024.0 * 1024.0)).toInt()
+            throw RuntimeException("Ruang penyimpanan tidak cukup: butuh $reqMb MB, tersisa $availMb MB.")
+        }
+    }
+
+    private fun updateSetupProgress(context: Context, pct: Float, label: String, mbText: String = "") {
+        val clamped = pct.coerceIn(0f, 1f)
+        _setupProgress.value = clamped
+        val pctInt = (clamped * 100).toInt()
+        _setupProgressText.value = if (mbText.isNotBlank()) "$pctInt% · $mbText" else "$pctInt%"
+        _setupMessage.value = label
+        StudioForegroundService.updateProgressNotification(
+            context,
+            "Menyiapkan ContentStudio",
+            "$label (${_setupProgressText.value})",
+            pctInt,
+        )
+    }
+
     fun startSetup(context: Context, forceRetry: Boolean = false) {
         setApplicationContext(context)
         if (setupInProgress) return
-        if (_isReady.value && !forceRetry) return
+        if (_isReady.value && !forceRetry && isPhysicallyReady(context)) return
 
         setupInProgress = true
         _setupError.value = null
+        _runtimeCheckedOk.value = false
+        _coreCheckedOk.value = false
+        _setupProgress.value = 0.02f
+        _setupProgressText.value = "2%"
 
         scope.launch {
             try {
                 val paths = BootstrapInstaller.getPaths(context)
                 val prefix = paths.prefixDir
                 val home = paths.homeDir
+                val coreDir = File(home, "ContentStudio")
 
-                // TAHAP 1: Ekstrak bootstrap-aarch64.zip -> $PREFIX
+                checkStorageSpace(context)
+
+                // TAHAP 1: Runtime Linux & Python (lewat Foreground Service)
                 _setupStage.value = 1
-                _setupMessage.value = "Menyiapkan sistem dasar Linux..."
-                appendLog("[1/4] Memeriksa bootstrap Linux di $prefix")
-                BootstrapInstaller.install(context) { msg ->
-                    _setupMessage.value = msg
-                    appendLog("[1/4] $msg")
+                val runtimeAlreadyValid = BootstrapInstaller.isBootstrapInstalled(context) &&
+                    verifyNodeExec(context) &&
+                    verifyPythonExec(context)
+
+                if (!runtimeAlreadyValid || forceRetry) {
+                    updateSetupProgress(context, 0.08f, "Menyiapkan runtime Linux & Python...")
+                    appendLog("[1/3] Memeriksa bootstrap Linux di $prefix")
+                    BootstrapInstaller.install(context) { msg ->
+                        _setupMessage.value = msg
+                        appendLog("[1/3] $msg")
+                    }
+
+                    val npmCliFile = File(prefix, "lib/node_modules/npm/bin/npm-cli.js")
+                    val pythonExists = File(prefix, "bin/python3").exists() || File(prefix, "bin/python").exists()
+                    val nodeExecOk = verifyNodeExec(context)
+                    val npmValid = isValidJsScript(npmCliFile)
+
+                    if (!nodeExecOk || !npmValid || !pythonExists) {
+                        updateSetupProgress(context, 0.25f, "Memasang Node.js & Python...")
+                        val termuxPrefix = "/data/data/com.termux/files/usr"
+                        val installPkgsCmd = """
+                            cd "$prefix/tmp" &&
+                            rm -rf _stage *.deb "$prefix/var/cache/apt/archives/"*.deb 2>/dev/null || true &&
+                            rm -f "$prefix/bin/npm" "$prefix/bin/npx" 2>/dev/null || true &&
+                            apt-get update --allow-insecure-repositories 2>&1;
+                            apt-get install -y --no-install-recommends --download-only --reinstall --allow-unauthenticated libc++ nodejs-lts npm python ca-certificates 2>&1 || true;
+                            apt-get download --allow-unauthenticated libc++ c-ares libicu libsqlite openssl ca-certificates nodejs-lts npm python libexpat gdbm libffi zlib readline ncurses bzip2 xz-utils 2>&1 || true;
+                            mkdir -p _stage &&
+                            for deb in "$prefix/var/cache/apt/archives/"*.deb "$prefix/tmp/"*.deb; do
+                                [ -f "${'$'}deb" ] && dpkg-deb -x "${'$'}deb" _stage/ 2>&1
+                            done &&
+                            if [ -d "_stage$termuxPrefix" ]; then
+                                rm -f "$prefix/lib/libc++_shared.so" "$prefix/bin/npm" "$prefix/bin/npx" 2>/dev/null || true &&
+                                cp -af _stage$termuxPrefix/* "$prefix/" 2>&1
+                            elif [ -d "_stage/usr" ]; then
+                                rm -f "$prefix/lib/libc++_shared.so" "$prefix/bin/npm" "$prefix/bin/npx" 2>/dev/null || true &&
+                                cp -af _stage/usr/* "$prefix/" 2>&1
+                            fi &&
+                            chmod 755 "$prefix/lib/libc++_shared.so" 2>/dev/null || true;
+                            rm -rf _stage *.deb "$prefix/var/cache/apt/archives/"*.deb 2>/dev/null || true
+                        """.trimIndent()
+                        runInPrefix(context, installPkgsCmd)
+                        patchShebangs(File(prefix, "bin"), prefix)
+                    }
+                    ensureNodeAndNpmWrappers(paths)
+                    patchShebangs(File(prefix, "bin"), prefix)
+
+                    if (!verifyNodeExec(context) || !verifyPythonExec(context)) {
+                        throw RuntimeException("Verifikasi fisik runtime Linux & Python gagal.")
+                    }
+                } else {
+                    appendLog("[1/3] Runtime Linux & Python sudah valid, melewati unduh ulang.")
                 }
 
-                // Salin aset JS dan helper PTY (bionic-compat.js, proxy.js, studio-bridge.js, pty-bridge.py) ke $HOME/
+                _runtimeCheckedOk.value = true
+                updateSetupProgress(context, 0.55f, "Runtime Linux & Python siap")
+
+                // Salin aset JS ke $HOME/
                 copyAssetToHome(context, "bionic-compat.js", "$home/bionic-compat.js")
                 copyAssetToHome(context, "proxy.js", "$home/proxy.js")
                 copyAssetToHome(context, "studio-bridge.js", "$home/studio-bridge.js")
@@ -603,184 +824,34 @@ object LinuxRuntimeManager {
                     File("$home/pty-bridge.py").setExecutable(true)
                 } catch (_: Exception) {}
 
-                // Ekstrak dapur produksi ContentStudio (AGENTS.md, .agents/skills/, engine/) ke $HOME/ContentStudio/
-                extractStudioCore(context, "$home/ContentStudio")
-                File("$home/ContentStudio/workspaces").mkdirs()
-
-                // TAHAP 2: Pasang & verifikasi libc++ terbaru + Node.js + npm-cli.js + Python + CA-Certificates
+                // TAHAP 2: Ekstrak studio-core.zip via .staging -> SHA-256 + smoke test -> atomic commit
                 _setupStage.value = 2
-                val npmCliFile = File(prefix, "lib/node_modules/npm/bin/npm-cli.js")
-                val pythonExists = File(prefix, "bin/python3").exists() || File(prefix, "bin/python").exists()
-                val nodeExecOk = verifyNodeExec(context)
-                val npmValid = isValidJsScript(npmCliFile)
+                updateSetupProgress(context, 0.65f, "Memasang & memverifikasi paket inti studio-core...")
+                val expectedSha = computeAssetSha256(context, "studio-core.zip")
+                _coreSha256.value = expectedSha
+                extractStudioCore(context, coreDir.absolutePath, expectedSha)
+                File(coreDir, "workspaces").mkdirs()
 
-                if (!nodeExecOk || !npmValid || !pythonExists) {
-                    _setupMessage.value = "Mengunduh & memperbarui libc++, Node.js, dan Python..."
-                    appendLog("[2/4] Verifikasi awal: nodeOk=$nodeExecOk, npmValid=$npmValid, python=$pythonExists. Memasang paket...")
-                    val termuxPrefix = "/data/data/com.termux/files/usr"
-                    val installPkgsCmd = """
-                        cd "$prefix/tmp" &&
-                        rm -rf _stage *.deb "$prefix/var/cache/apt/archives/"*.deb 2>/dev/null || true &&
-                        rm -f "$prefix/bin/npm" "$prefix/bin/npx" 2>/dev/null || true &&
-                        apt-get update --allow-insecure-repositories 2>&1;
-                        apt-get install -y --no-install-recommends --download-only --reinstall --allow-unauthenticated libc++ nodejs-lts npm python ca-certificates 2>&1 || true;
-                        apt-get download --allow-unauthenticated libc++ c-ares libicu libsqlite openssl ca-certificates nodejs-lts npm python libexpat gdbm libffi zlib readline ncurses bzip2 xz-utils 2>&1 || true;
-                        mkdir -p _stage &&
-                        for deb in "$prefix/var/cache/apt/archives/"*.deb "$prefix/tmp/"*.deb; do
-                            [ -f "${'$'}deb" ] && echo "Mengekstrak ${'$'}(basename "${'$'}deb")..." && dpkg-deb -x "${'$'}deb" _stage/ 2>&1
-                        done &&
-                        if [ -d "_stage$termuxPrefix" ]; then
-                            if [ -f "_stage$termuxPrefix/lib/libc++_shared.so" ]; then
-                                rm -f "$prefix/lib/libc++_shared.so" 2>/dev/null || true
-                            fi &&
-                            rm -f "$prefix/bin/npm" "$prefix/bin/npx" 2>/dev/null || true &&
-                            cp -af _stage$termuxPrefix/* "$prefix/" 2>&1
-                        elif [ -d "_stage/usr" ]; then
-                            if [ -f "_stage/usr/lib/libc++_shared.so" ]; then
-                                rm -f "$prefix/lib/libc++_shared.so" 2>/dev/null || true
-                            fi &&
-                            rm -f "$prefix/bin/npm" "$prefix/bin/npx" 2>/dev/null || true &&
-                            cp -af _stage/usr/* "$prefix/" 2>&1
-                        fi &&
-                        chmod 755 "$prefix/lib/libc++_shared.so" 2>/dev/null || true;
-                        rm -rf _stage *.deb "$prefix/var/cache/apt/archives/"*.deb 2>/dev/null || true
-                    """.trimIndent()
-                    val code = runInPrefix(context, installPkgsCmd)
-                    patchShebangs(File(prefix, "bin"), prefix)
-                    if (code != 0) {
-                        appendLog("[2/4] Perintah apt/extract selesai dengan exit=$code")
-                    }
-                    if (!verifyNodeExec(context)) {
-                        throw RuntimeException("Gagal menjalankan binary node (cek detail log di bawah)")
-                    }
-                    if (!isValidJsScript(npmCliFile)) {
-                        throw RuntimeException("File npm-cli.js tidak valid atau hilang setelah ekstraksi (cek detail log di bawah)")
-                    }
-                } else {
-                    appendLog("[2/4] Node.js, npm-cli.js, dan Python terverifikasi.")
+                if (!runCoreSmokeTest(context, coreDir)) {
+                    throw RuntimeException("Smoke test import modul inti studio-core gagal.")
                 }
+                _coreCheckedOk.value = true
+                updateSetupProgress(context, 0.85f, "Paket inti studio-core terverifikasi")
 
-                ensureNodeAndNpmWrappers(paths)
-                patchShebangs(File(prefix, "bin"), prefix)
-
-                // Pastikan binary ffmpeg tersedia untuk engine rendering video & VO
-                val ffmpegBin = File(prefix, "bin/ffmpeg")
-                if (!ffmpegBin.exists()) {
-                    appendLog("[2/4] Memeriksa ffmpeg: belum terpasang. Mengunduh ffmpeg...")
-                    try {
-                        val installFfmpegCmd = """
-                            cd "$prefix/tmp" &&
-                            apt-get update --allow-insecure-repositories 2>&1 || true;
-                            apt-get install -y --no-install-recommends ffmpeg 2>&1 || apt-get download ffmpeg 2>&1 || true;
-                            for deb in "$prefix/var/cache/apt/archives/"*ffmpeg*.deb "$prefix/tmp/"*ffmpeg*.deb; do
-                                [ -f "${'$'}deb" ] && dpkg-deb -x "${'$'}deb" "$prefix/" 2>&1 || true
-                            done;
-                            chmod 755 "$prefix/bin/ffmpeg" 2>/dev/null || true;
-                            rm -f "$prefix/tmp/"*.deb 2>/dev/null || true
-                        """.trimIndent()
-                        runInPrefix(context, installFfmpegCmd)
-                        if (ffmpegBin.exists()) {
-                            appendLog("[2/4] ffmpeg berhasil dipasang di $prefix/bin/ffmpeg")
-                        } else {
-                            appendLog("[2/4] Peringatan: ffmpeg belum terpasang, proses setup tetap dilanjutkan.")
-                        }
-                    } catch (e: Exception) {
-                        appendLog("[2/4] Peringatan saat memasang ffmpeg: ${e.message}")
-                    }
-                } else {
-                    appendLog("[2/4] ffmpeg ($prefix/bin/ffmpeg) terverifikasi dan siap.")
-                }
-
-                // Pastikan edge-tts terpasang untuk fitur TTS AI
-                appendLog("[2/4] Memeriksa modul edge-tts...")
-                try {
-                    val installEdgeTtsCmd = """
-                        python3 -m pip --version >/dev/null 2>&1 || python3 -m ensurepip >/dev/null 2>&1 || true;
-                        python3 -c "import edge_tts" >/dev/null 2>&1 || python3 -m pip install --no-cache-dir --break-system-packages edge-tts 2>&1 || python3 -m pip install --no-cache-dir edge-tts 2>&1 || true
-                    """.trimIndent()
-                    runInPrefix(context, installEdgeTtsCmd)
-                    appendLog("[2/4] edge-tts terverifikasi.")
-                } catch (e: Exception) {
-                    appendLog("[2/4] Catatan instalasi edge-tts: ${e.message}")
-                }
-
-                // TAHAP 3: Unduh Antigravity CLI (ARM64)
+                // TAHAP 3: Nyalakan bridge lokal (tanpa memaksa Antigravity CLI)
                 _setupStage.value = 3
-                val agyBin = File(prefix, "bin/antigravity")
-                var agyOk = false
-                if (agyBin.exists()) {
-                    val code = runBinary(context, agyBin.absolutePath, listOf("--help"))
-                    if (code == 0) {
-                        agyOk = true
-                    }
-                }
-
-                if (!agyOk) {
-                    _setupMessage.value = "Mengunduh Antigravity CLI (ARM64)..."
-                    appendLog("[3/4] Mengunduh Antigravity CLI (ARM64)...")
-
-                    val manifestUrl = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/android_arm64.json"
-                    val fallbackUrl = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/android-arm/cli_android_arm64.tar.gz"
-
-                    var downloadUrl = fallbackUrl
-                    try {
-                        val conn = URL(manifestUrl).openConnection() as HttpURLConnection
-                        conn.connectTimeout = 8000
-                        conn.readTimeout = 8000
-                        if (conn.responseCode == 200) {
-                            val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
-                            val manifest = JSONObject(jsonText)
-                            val parsedUrl = manifest.optString("url", "")
-                            if (parsedUrl.isNotBlank()) {
-                                downloadUrl = parsedUrl
-                            }
-                        }
-                    } catch (e: Exception) {
-                        appendLog("[3/4] Gagal membaca manifest: ${e.message}, menggunakan fallback URL.")
-                    }
-
-                    appendLog("[3/4] Mengunduh paket dari $downloadUrl...")
-                    val dlScript = """
-                        TMP_DIR="$prefix/tmp/agy_install" &&
-                        mkdir -p "${'$'}TMP_DIR" &&
-                        rm -f "${'$'}TMP_DIR/cli_android_arm64.tar.gz" &&
-                        curl -fsSL --retry 3 "$downloadUrl" -o "${'$'}TMP_DIR/cli_android_arm64.tar.gz" 2>&1 &&
-                        tar -xzf "${'$'}TMP_DIR/cli_android_arm64.tar.gz" -C "$prefix/bin" 2>&1 &&
-                        chmod 755 "$prefix/bin/antigravity" 2>&1 &&
-                        rm -rf "${'$'}TMP_DIR"
-                    """.trimIndent()
-                    val dlCode = runInPrefix(context, dlScript)
-                    if (dlCode != 0 || !agyBin.exists()) {
-                        throw RuntimeException("Gagal mengunduh atau mengekstrak Antigravity CLI (exit=$dlCode)")
-                    }
-                    val verifyCode = runBinary(context, agyBin.absolutePath, listOf("--help"))
-                    if (verifyCode != 0) {
-                        throw RuntimeException("Verifikasi binary Antigravity CLI gagal (exit=$verifyCode)")
-                    }
-                    appendLog("[3/4] Antigravity CLI berhasil dipasang dan diverifikasi.")
-                } else {
-                    appendLog("[3/4] Antigravity CLI ($prefix/bin/antigravity) sudah terpasang dan siap.")
-                }
-
-                patchShebangs(File(prefix, "bin"), prefix)
-
-                // TAHAP 4: Jalankan proxy.js & studio-bridge.js di 127.0.0.1:18950
-                _setupStage.value = 4
-                _setupMessage.value = "Menyalakan server jembatan lokal..."
-                appendLog("[4/4] Memulai proxy.js dan studio-bridge.js...")
+                updateSetupProgress(context, 0.92f, "Menyalakan mesin lokal...")
                 startBackgroundNodeServers(context, paths)
 
-                val healthOk = awaitHealthy(20_000L)
+                val healthOk = awaitHealthy(8_000L)
                 if (!healthOk) {
-                    throw RuntimeException(
-                        "Agen belum merespons dalam 20 detik. Periksa koneksi lalu tekan Coba lagi.",
-                    )
+                    throw RuntimeException("Mesin lokal gagal merespons /health setelah startup.")
                 }
 
                 _agentReady.value = true
                 _agentStatus.value = ""
                 _isReady.value = true
-                _setupMessage.value = "Lingkungan Linux & Antigravity CLI siap."
+                updateSetupProgress(context, 1.0f, "Lingkungan siap")
                 appendLog("[OK] Setup selesai. Bridge aktif di 127.0.0.1:$BRIDGE_PORT")
             } catch (e: Exception) {
                 val msg = e.message ?: "Terjadi kesalahan saat menyiapkan runtime."
@@ -792,37 +863,64 @@ object LinuxRuntimeManager {
         }
     }
 
-    /** Tunggu kesehatan bridge dengan batas waktu keras (default 20 detik). */
-    suspend fun awaitHealthy(timeoutMs: Long = 20_000L): Boolean {
+    /** Tunggu kesehatan bridge dengan batas waktu singkat (default 5 detik). */
+    suspend fun awaitHealthy(timeoutMs: Long = 5_000L): Boolean {
         return withTimeoutOrNull(timeoutMs) {
             while (true) {
                 val h = try { refreshHealth() } catch (_: Exception) { null }
                 if (h != null && h.optString("status") == "ok") return@withTimeoutOrNull true
-                delay(400)
+                delay(250)
             }
             @Suppress("UNREACHABLE_CODE") false
         } ?: false
     }
 
-    /** Siapkan agen di latar tanpa memblokir layar mana pun. */
-    fun prepareAgentHub(context: Context, forceRetry: Boolean = false) {
+    /** Pre-warm runtime secara asinkron (500ms setelah Beranda/Chat tampil). */
+    fun preWarmAsync(context: Context) {
         setApplicationContext(context)
         scope.launch {
-            _agentStatus.value = "Menyiapkan agen..."
-            _setupError.value = null
-            if (!isProcessAlive(bridgeProcess) || forceRetry) {
-                startSetup(context, forceRetry = forceRetry)
+            delay(500)
+            if (isPhysicallyReady(context)) {
+                ensureServerRunning(context)
             }
-            val ok = awaitHealthy(20_000L)
+        }
+    }
+
+    /** Tidurkan runtime jika di background 3 menit DAN tidak ada operasi aktif. */
+    fun scheduleIdleSleep(context: Context) {
+        idleSleepJob?.cancel()
+        idleSleepJob = scope.launch {
+            delay(180_000L)
+            if (activeRequestsCount == 0 && !isDownloadingMedia && !isRenderingMedia && !isAuthInProgressFlag) {
+                appendLog("[runtime] Aplikasi idle di background 3 menit, menidurkan bridge dengan aman.")
+                shutdownServerCleanly()
+            }
+        }
+    }
+
+    fun cancelIdleSleep() {
+        idleSleepJob?.cancel()
+        idleSleepJob = null
+    }
+
+    /** Siapkan bridge lokal tanpa pernah memblokir layar atau memaksa Antigravity. */
+    fun prepareAgentHub(context: Context, forceRetry: Boolean = false) {
+        setApplicationContext(context)
+        cancelIdleSleep()
+        scope.launch {
+            if (!isPhysicallyReady(context)) {
+                return@launch
+            }
+            _setupError.value = null
+            val ok = withContext(Dispatchers.IO) { ensureServerRunning(context) }
             if (ok) {
                 _agentReady.value = true
                 _agentStatus.value = ""
                 _isServerRunning.value = true
                 _setupError.value = null
-            } else {
+            } else if (forceRetry) {
                 _agentReady.value = false
-                _agentStatus.value = "Agen belum siap. Periksa koneksi lalu coba lagi."
-                _setupError.value = "Agen tidak merespons dalam 20 detik."
+                _agentStatus.value = "Mesin lokal belum merespons."
             }
         }
     }
@@ -830,51 +928,105 @@ object LinuxRuntimeManager {
     private fun copyAssetToHome(context: Context, assetName: String, destPath: String) {
         val destFile = File(destPath)
         destFile.parentFile?.mkdirs()
+        val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
         context.assets.open(assetName).use { input ->
-            FileOutputStream(destFile).use { output ->
+            FileOutputStream(tmp).use { output ->
                 input.copyTo(output)
+                output.flush()
+                runCatching { output.fd.sync() }
             }
         }
+        if (destFile.exists()) destFile.delete()
+        tmp.renameTo(destFile)
     }
 
-    private fun extractStudioCore(context: Context, targetDir: String) {
+    private fun extractStudioCore(context: Context, targetDir: String, expectedSha: String = "") {
         val dest = File(targetDir)
         dest.mkdirs()
-        File(dest, "workspaces").mkdirs()
+        val staging = File(dest, ".staging")
+        if (staging.exists()) staging.deleteRecursively()
+        staging.mkdirs()
 
         try {
             val assetList = context.assets.list("") ?: emptyArray()
-            if (assetList.contains("studio-core.zip")) {
-                context.assets.open("studio-core.zip").use { input ->
-                    ZipInputStream(input).use { zis ->
-                        var entry = zis.nextEntry
-                        while (entry != null) {
-                            if (entry.name.startsWith("workspaces/") || entry.name.startsWith("library/") || entry.name.startsWith("config/")) {
-                                zis.closeEntry()
-                                entry = zis.nextEntry
-                                continue
-                            }
-                            val outFile = File(dest, entry.name)
-                            if (entry.isDirectory) {
-                                outFile.mkdirs()
-                            } else {
-                                outFile.parentFile?.mkdirs()
-                                FileOutputStream(outFile).use { output ->
-                                    zis.copyTo(output)
-                                }
-                                if (entry.name.endsWith(".py") || entry.name.endsWith(".sh")) {
-                                    outFile.setExecutable(true)
-                                }
-                            }
-                            zis.closeEntry()
-                            entry = zis.nextEntry
+            if (!assetList.contains("studio-core.zip")) {
+                throw RuntimeException("Aset studio-core.zip tidak ditemukan di APK.")
+            }
+            val totalBytes = assetSizeBytes(context, "studio-core.zip").coerceAtLeast(1L)
+            val totalMb = String.format(java.util.Locale.US, "%.1f MB", totalBytes / (1024.0 * 1024.0))
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            var bytesRead = 0L
+
+            context.assets.open("studio-core.zip").use { rawInput ->
+                val countingInput = object : java.io.FilterInputStream(rawInput) {
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        val n = super.read(b, off, len)
+                        if (n > 0) {
+                            digest.update(b, off, n)
+                            bytesRead += n
+                            val pct = 0.65f + 0.15f * (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                            val readMb = String.format(java.util.Locale.US, "%.1f", bytesRead / (1024.0 * 1024.0))
+                            _setupProgress.value = pct
+                            _setupProgressText.value = "${(pct * 100).toInt()}% · $readMb / $totalMb"
                         }
+                        return n
                     }
                 }
-                appendLog("[1/4] Dapur produksi studio-core berhasil disiapkan di $targetDir")
+                ZipInputStream(countingInput).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (entry.name.startsWith("workspaces/") || entry.name.startsWith("library/") || entry.name.startsWith("config/")) {
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                            continue
+                        }
+                        val outFile = File(staging, entry.name)
+                        if (entry.isDirectory) {
+                            outFile.mkdirs()
+                        } else {
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { output ->
+                                zis.copyTo(output)
+                            }
+                            if (entry.name.endsWith(".py") || entry.name.endsWith(".sh")) {
+                                outFile.setExecutable(true)
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
             }
-        } catch (e: Exception) {
-            appendLog("[1/4] Peringatan ekstrak studio-core.zip: ${e.message}")
+
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (expectedSha.isNotBlank() && actualSha != expectedSha) {
+                throw RuntimeException("SHA-256 studio-core.zip tidak cocok.")
+            }
+            if (!runCoreSmokeTest(context, staging)) {
+                throw RuntimeException("Smoke test import studio-core di .staging gagal.")
+            }
+
+            // Atomic sync dari .staging ke folder aktif (tanpa menyentuh config/workspaces/.cache)
+            staging.listFiles()?.forEach { child ->
+                val targetChild = File(dest, child.name)
+                if (child.isDirectory) {
+                    if (targetChild.exists()) targetChild.deleteRecursively()
+                    if (!child.renameTo(targetChild)) {
+                        child.copyRecursively(targetChild, overwrite = true)
+                    }
+                } else {
+                    if (targetChild.exists()) targetChild.delete()
+                    if (!child.renameTo(targetChild)) {
+                        child.copyTo(targetChild, overwrite = true)
+                    }
+                }
+            }
+            LocalStore.atomicWriteText(File(dest, ".core_sha256"), actualSha)
+            appendLog("[2/3] Paket inti studio-core terverifikasi (sha256=${actualSha.take(12)})")
+        } finally {
+            if (staging.exists()) {
+                staging.deleteRecursively()
+            }
         }
     }
 
@@ -1091,7 +1243,7 @@ object LinuxRuntimeManager {
 
     fun refreshHealth(): JSONObject? {
         return try {
-            val res = httpRequest("GET", "/health", timeoutMs = 4000, allowRevive = false)
+            val res = httpRequest("GET", "/health", timeoutMs = 1000, allowRevive = false)
             val authOk = res.optBoolean("authenticated", false) || res.optBoolean("logged_in", false)
             _isLoggedIn.value = authOk
             val sid = res.optString("active_session_id", "")
@@ -1102,11 +1254,110 @@ object LinuxRuntimeManager {
             if (ws.isNotBlank() && _activeWorkspace.value.isBlank()) {
                 _activeWorkspace.value = ws
             }
+            val pid = res.optInt("pid", 0)
+            if (pid > 0) {
+                appContext?.let { ctx ->
+                    val paths = BootstrapInstaller.getPaths(ctx)
+                    LocalStore.atomicWriteText(File(paths.homeDir, ".bridge.pid"), pid.toString())
+                }
+            }
             _isServerRunning.value = (res.optString("status") == "ok")
             res
         } catch (_: Exception) {
             _isServerRunning.value = false
             null
+        }
+    }
+
+    private fun killZombiePidFromLockfile(context: Context) {
+        try {
+            val paths = BootstrapInstaller.getPaths(context)
+            val pidFile = File(paths.homeDir, ".bridge.pid")
+            if (pidFile.exists()) {
+                val pid = pidFile.readText().trim().toIntOrNull()
+                if (pid != null && pid > 0) {
+                    try {
+                        android.os.Process.killProcess(pid)
+                    } catch (_: Throwable) {}
+                    try {
+                        Runtime.getRuntime().exec(arrayOf("kill", "-9", pid.toString())).waitFor()
+                    } catch (_: Throwable) {}
+                }
+                pidFile.delete()
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun openUrlInCustomTab(context: Context, url: String) {
+        try {
+            val intent = androidx.browser.customtabs.CustomTabsIntent.Builder().build()
+            intent.launchUrl(context, android.net.Uri.parse(url))
+        } catch (_: Exception) {
+            try {
+                val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                viewIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(viewIntent)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun installAntigravityCliManual(context: Context, onResult: (Boolean, String) -> Unit) {
+        setApplicationContext(context)
+        scope.launch(Dispatchers.IO) {
+            try {
+                val paths = BootstrapInstaller.getPaths(context)
+                val prefix = paths.prefixDir
+                val agyBin = File(prefix, "bin/antigravity")
+                val fallbackUrl = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/android-arm/cli_android_arm64.tar.gz"
+                val dlScript = """
+                    TMP_DIR="$prefix/tmp/agy_install" &&
+                    mkdir -p "${'$'}TMP_DIR" &&
+                    rm -f "${'$'}TMP_DIR/cli_android_arm64.tar.gz" &&
+                    curl -fsSL --retry 2 "$fallbackUrl" -o "${'$'}TMP_DIR/cli_android_arm64.tar.gz" 2>&1 &&
+                    tar -xzf "${'$'}TMP_DIR/cli_android_arm64.tar.gz" -C "$prefix/bin" 2>&1 &&
+                    chmod 755 "$prefix/bin/antigravity" 2>&1 &&
+                    rm -rf "${'$'}TMP_DIR"
+                """.trimIndent()
+                val dlCode = runInPrefix(context, dlScript)
+                val ok = dlCode == 0 && agyBin.exists() && runBinary(context, agyBin.absolutePath, listOf("--help")) == 0
+                withContext(Dispatchers.Main) {
+                    onResult(ok, if (ok) "Antigravity CLI terpasang" else "Gagal memasang Antigravity CLI (exit=$dlCode)")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, e.message ?: "Gagal memasang Antigravity CLI")
+                }
+            }
+        }
+    }
+
+    fun testProviderModel(provider: String, model: String = ""): String {
+        return try {
+            val body = JSONObject().apply {
+                put("provider", provider)
+                if (model.isNotBlank()) put("model", model)
+            }.toString()
+            val res = httpRequest("POST", "/api/agent/test", body, timeoutMs = 15_000)
+            if (res.optString("status") == "ok") {
+                val lat = res.optInt("latency_ms", 0)
+                val usedModel = res.optString("model", model).ifBlank { "default" }
+                "Berhasil: $provider / $usedModel (${lat}ms)"
+            } else {
+                res.optString("error", "Gagal menguji $provider").ifBlank { "Gagal menguji $provider" }
+            }
+        } catch (e: Exception) {
+            "Gagal menguji $provider: ${e.message ?: "kesalahan jaringan"}"
+        }
+    }
+
+    fun startAntigravityAuth(): JSONObject {
+        isAuthInProgressFlag = true
+        return try {
+            httpRequest("POST", "/auth/start", "{}", timeoutMs = 15_000)
+        } catch (e: Exception) {
+            JSONObject().put("status", "error").put("error", e.message ?: "Gagal memulai login")
+        } finally {
+            isAuthInProgressFlag = false
         }
     }
 
@@ -1147,15 +1398,24 @@ object LinuxRuntimeManager {
         setApplicationContext(ctx)
         isIntentionalShutdown = false
 
-        // 1. Cek apakah bridge sudah hidup dan merespons /health
-        val currentHealth = refreshHealth()
-        if (currentHealth != null && currentHealth.optString("status") == "ok") {
-            _isServerRunning.value = true
-            return true
+        val expectedSha = _coreSha256.value.ifBlank {
+            computeAssetSha256(ctx, "studio-core.zip").also { if (it.isNotBlank()) _coreSha256.value = it }
         }
 
-        // 2. Jika belum hidup atau mati, pastikan proses lama dibersihkan
+        // 1. Cek apakah bridge sudah hidup dan merespons /health (< 1 detik) serta sha cocok
+        val currentHealth = refreshHealth()
+        if (currentHealth != null && currentHealth.optString("status") == "ok") {
+            val runningSha = currentHealth.optString("core_sha256", "")
+            if (expectedSha.isBlank() || runningSha == expectedSha) {
+                _isServerRunning.value = true
+                return true
+            }
+            appendLog("[runtime] core_sha256 berubah ($runningSha != $expectedSha), restart bersih...")
+        }
+
+        // 2. Jika belum hidup, menggantung, atau sha berbeda: bunuh PID lama dari lockfile lalu nyalakan bersih
         shutdownServerCleanly()
+        killZombiePidFromLockfile(ctx)
         isIntentionalShutdown = false
 
         val paths = BootstrapInstaller.getPaths(ctx)

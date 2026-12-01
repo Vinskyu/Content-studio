@@ -5,6 +5,7 @@ kunci/kuota (providers.json, usage_ledger.json) TIDAK boleh ikut.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -20,7 +21,8 @@ class CoreZipTest(unittest.TestCase):
     def setUpClass(cls):
         if not os.path.exists(SYNC_SCRIPT):
             raise unittest.SkipTest("skrip sync tidak tersedia")
-        proc = subprocess.run(["/bin/sh", SYNC_SCRIPT], capture_output=True, text=True, timeout=180)
+        sh_bin = shutil.which("sh") or shutil.which("bash") or "/bin/sh"
+        proc = subprocess.run([sh_bin, SYNC_SCRIPT], capture_output=True, text=True, timeout=180)
         if proc.returncode != 0:
             raise AssertionError(f"sync gagal: {proc.stderr[-800:]}")
         cls.result = proc

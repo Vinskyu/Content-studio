@@ -93,7 +93,7 @@ object StudioRepository {
         }
         val status = RuntimeStatus(
             serverRunning = running,
-            bridgeReady = health?.optString("status") == "ok" || health != null,
+            bridgeReady = health?.optString("status") == "ok",
             port = LinuxRuntimeManager.BRIDGE_PORT,
             activeWorkspace = LinuxRuntimeManager.activeWorkspace.value,
             lastError = null,

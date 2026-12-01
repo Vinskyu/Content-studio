@@ -176,6 +176,13 @@ jobs:
 
           echo "[SUCCESS] FFmpeg dan FFprobe ARM64 statis berhasil disiapkan dan divalidasi (>1MB)."
 
+      - name: Run Python Backend Tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run Kotlin & Robolectric Compose UI Tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build Android Debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,7 +40,7 @@ private val DS = StudioDesignSystem
 
 /** Tiga tujuan navigasi utama; bilah hanya tampil di layar induk ini. */
 enum class StudioRootTab(val label: String) {
-    PROJECTS("Proyek"),
+    PROJECTS("Beranda"),
     GALLERY("Galeri"),
     SETTINGS("Pengaturan"),
 }
@@ -57,7 +58,8 @@ fun StudioBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(DS.BgCanvas)
+            .testTag("bottom_bar")
+            .background(DS.BgSurface)
             .navigationBarsPadding(),
     ) {
         StudioRowDivider()

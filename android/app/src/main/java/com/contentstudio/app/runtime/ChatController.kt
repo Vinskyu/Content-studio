@@ -60,6 +60,16 @@ object ChatController {
     private val _liveStatus = MutableStateFlow("")
     val liveStatus: StateFlow<String> = _liveStatus.asStateFlow()
 
+    data class SlowActionState(
+        val message: String,
+        val canSwitchModel: Boolean = false,
+        val isStalledPartial: Boolean = false,
+        val activeModel: String = "",
+    )
+
+    private val _slowActionState = MutableStateFlow<SlowActionState?>(null)
+    val slowActionState: StateFlow<SlowActionState?> = _slowActionState.asStateFlow()
+
     private val _thinkingStartTimeMs = MutableStateFlow<Long?>(null)
     val thinkingStartTimeMs: StateFlow<Long?> = _thinkingStartTimeMs.asStateFlow()
 
@@ -512,6 +522,16 @@ object ChatController {
         }
 
         clearError()
+        _slowActionState.value = null
+        val appCtx = LinuxRuntimeManager.appContext
+        if (appCtx != null && !LocalStore.isNetworkAvailable(appCtx)) {
+            _isStreaming.value = false
+            _liveStatus.value = ""
+            _errorMessage.value = "Perangkat sedang offline. Periksa koneksi internet Anda lalu coba lagi."
+            _lastError.value = _errorMessage.value
+            return false
+        }
+
         lastFailedPrompt = cleanPrompt
         val currentAttachments = _pendingAttachments.value
         _pendingAttachments.value = emptyList()
@@ -523,7 +543,7 @@ object ChatController {
         _thinkingStartTimeMs.value = startMs
         _thinkingSteps.value = emptyList()
         _thinkingEntries.value = emptyList()
-        _liveStatus.value = "Menghubungkan engine lokal"
+        _liveStatus.value = "Menyiapkan mesin..."
 
         val userItem = ChatMessageItem(
             isUser = true,
@@ -544,165 +564,229 @@ object ChatController {
         _messages.value = updated
 
         activeJob = scope.launch {
-            val serverReady = LinuxRuntimeManager.ensureServerRunning()
-            if (!serverReady) {
-                val err = "Server lokal tidak merespons. Silakan coba lagi."
-                _errorMessage.value = err
-                _lastError.value = err
-                _isStreaming.value = false
-                _liveStatus.value = ""
-                _thinkingStartTimeMs.value = null
-                _thinkingEntries.value = emptyList()
-                val currentList = _messages.value.toMutableList()
-                val idx = currentList.indexOfLast { it.id == assistantId }
-                if (idx != -1) {
-                    currentList.removeAt(idx)
-                    _messages.value = currentList
-                }
-                return@launch
-            }
-
-            val responseBuilder = StringBuilder()
-            val sid = _activeSessionId.value
-            var receivedActionPlan: ActionPlanCardData? = null
-            var receivedSuggestions: List<String> = emptyList()
-            var receivedMeta: HubMeta? = null
-
-            LinuxRuntimeManager.sendChatStream(
-                sessionId = sid,
-                message = cleanPrompt,
-                workspace = workspace,
-                mode = activeMode,
-                provider = activeProvider,
-                model = activeModel,
-                forceManual = forceManual,
-                effort = activeEffort,
-                attachments = currentAttachments,
-                onMeta = { meta ->
-                    receivedMeta = meta
-                    val currentList = _messages.value.toMutableList()
-                    val idx = currentList.indexOfLast { it.id == assistantId }
-                    if (idx != -1) {
-                        currentList[idx] = currentList[idx].copy(hubMeta = meta)
-                        _messages.value = currentList
-                    }
-                },
-                onConnectionCreated = { conn ->
-                    activeConnection = conn
-                },
-                onStatus = { st ->
-                    val cleanSt = st.trim()
-                    if (cleanSt.isNotEmpty()) {
-                        _liveStatus.value = cleanSt
-                        val steps = _thinkingSteps.value
-                        if (steps.lastOrNull() != cleanSt) {
-                            // Simpan maksimal 30 baris log terakhir agar kartu tetap ringan.
-                            _thinkingSteps.value = (steps + cleanSt).takeLast(30)
-                        }
-                    }
-                },
-                onThinking = { kind, thoughtText ->
-                    val cleanThought = thoughtText.trim()
-                    if (cleanThought.isNotEmpty()) {
-                        val entries = _thinkingEntries.value
-                        val last = entries.lastOrNull()
-                        if (last == null || last.kind != kind || last.text != cleanThought) {
-                            val entry = ThinkingEntry(
-                                kind = if (kind == "thought") "thought" else "step",
-                                text = cleanThought,
-                                timestampMs = System.currentTimeMillis()
-                            )
-                            _thinkingEntries.value = (entries + entry).takeLast(60)
-                        }
-                    }
-                },
-                onUiSync = { scope, target ->
-                    _uiSyncEvents.tryEmit(Pair(scope, target))
-                },
-                onActionPlan = { plan ->
-                    receivedActionPlan = plan
-                },
-                onSuggestions = { sugs ->
-                    receivedSuggestions = sugs
-                },
-                onDataWarning = { provider, text ->
-                    if (text.isNotBlank()) {
-                        _dataWarning.value = provider to text
-                    }
-                },
-                onDelta = { delta ->
-                    responseBuilder.append(delta)
-                    val textSoFar = sanitizeAgentText(responseBuilder.toString())
-                    val currentList = _messages.value.toMutableList()
-                    val idx = currentList.indexOfLast { it.id == assistantId }
-                    if (idx != -1) {
-                        currentList[idx] = currentList[idx].copy(
-                            text = textSoFar,
-                            isStreaming = true,
-                        )
-                        _messages.value = currentList
-                    }
-                },
-                onDone = { finalText ->
-                    activeConnection = null
-                    lastFailedPrompt = null
-                    val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-                    val recordedSteps = _thinkingSteps.value
-                    val resolved = sanitizeAgentText(
-                        if (finalText.isNotBlank()) finalText else responseBuilder.toString()
-                    )
-                    val effectiveSuggestions = if (receivedSuggestions.isNotEmpty()) {
-                        receivedSuggestions
-                    } else if (workspace.isNullOrBlank()) {
-                        listOf("Buat Project Baru", "Riset Ide Niche")
-                    } else {
-                        listOf("Pecah ke Scenes", "Cari Stok Media", "Generate Voiceover")
-                    }
-                    val currentList = _messages.value.toMutableList()
-                    val idx = currentList.indexOfLast { it.id == assistantId }
-                    if (idx != -1) {
-                        currentList[idx] = currentList[idx].copy(
-                            text = resolved.ifBlank { "Selesai tanpa output teks." },
-                            isStreaming = false,
-                            processSteps = recordedSteps,
-                            processDurationMs = durationMs,
-                            actionPlan = receivedActionPlan,
-                            suggestions = effectiveSuggestions,
-                            hubMeta = receivedMeta
-                        )
-                        _messages.value = currentList
-                    }
-                    _isStreaming.value = false
-                    _liveStatus.value = ""
-                    _thinkingStartTimeMs.value = null
-                    _thinkingEntries.value = emptyList()
-                    refreshSessions()
-                },
-                onError = { err ->
-                    activeConnection = null
-                    val textSoFar = sanitizeAgentText(responseBuilder.toString())
-                    val currentList = _messages.value.toMutableList()
-                    val idx = currentList.indexOfLast { it.id == assistantId }
-                    if (idx != -1) {
-                        if (textSoFar.isNotBlank()) {
-                            currentList[idx] = currentList[idx].copy(
-                                text = "$textSoFar\n\nError: $err",
-                                isStreaming = false,
-                            )
-                        } else {
-                            currentList.removeAt(idx)
-                        }
-                        _messages.value = currentList
-                    }
+            LinuxRuntimeManager.activeRequestsCount += 1
+            var watchdogJob: kotlinx.coroutines.Job? = null
+            try {
+                val serverReady = LinuxRuntimeManager.ensureServerRunning()
+                if (!serverReady) {
+                    val err = "Mesin lokal belum merespons. Silakan coba lagi."
                     _errorMessage.value = err
                     _lastError.value = err
                     _isStreaming.value = false
                     _liveStatus.value = ""
                     _thinkingStartTimeMs.value = null
                     _thinkingEntries.value = emptyList()
-                    refreshSessions()
+                    val currentList = _messages.value.toMutableList()
+                    val idx = currentList.indexOfLast { it.id == assistantId }
+                    if (idx != -1) {
+                        currentList.removeAt(idx)
+                        _messages.value = currentList
+                    }
+                    return@launch
                 }
-            )
+
+                val responseBuilder = StringBuilder()
+                val sid = _activeSessionId.value
+                var receivedActionPlan: ActionPlanCardData? = null
+                var receivedSuggestions: List<String> = emptyList()
+                var receivedMeta: HubMeta? = null
+                var firstTokenAtMs = 0L
+                var lastTokenAtMs = 0L
+
+                watchdogJob = scope.launch {
+                    val streamStartedAt = System.currentTimeMillis()
+                    while (_isStreaming.value) {
+                        kotlinx.coroutines.delay(500)
+                        val now = System.currentTimeMillis()
+                        if (firstTokenAtMs == 0L) {
+                            val waitSec = (now - streamStartedAt) / 1000L
+                            if (waitSec >= 5L && _slowActionState.value == null) {
+                                val hasAlt = StudioRepository.modelsState.value.providers.count { it.ready } > 1
+                                _slowActionState.value = SlowActionState(
+                                    message = if (hasAlt) "Agak lambat (5d)..." else "Masih menunggu ${activeModel.ifBlank { activeProvider }} (5d)...",
+                                    canSwitchModel = hasAlt,
+                                    isStalledPartial = false,
+                                    activeModel = activeModel.ifBlank { activeProvider },
+                                )
+                            }
+                        } else {
+                            val stallMs = now - lastTokenAtMs
+                            if (stallMs > 10_000L) {
+                                val partialText = sanitizeAgentText(responseBuilder.toString())
+                                try { activeConnection?.disconnect() } catch (_: Exception) {}
+                                activeConnection = null
+                                val currentList = _messages.value.toMutableList()
+                                val idx = currentList.indexOfLast { it.id == assistantId }
+                                if (idx != -1) {
+                                    currentList[idx] = currentList[idx].copy(
+                                        text = partialText.ifBlank { "Aliran jawaban terhenti setelah 10 detik." },
+                                        isStreaming = false,
+                                    )
+                                    _messages.value = currentList
+                                }
+                                _slowActionState.value = SlowActionState(
+                                    message = "Aliran jawaban terhenti > 10 detik.",
+                                    canSwitchModel = true,
+                                    isStalledPartial = true,
+                                    activeModel = activeModel.ifBlank { activeProvider },
+                                )
+                                _isStreaming.value = false
+                                _liveStatus.value = ""
+                                break
+                            }
+                        }
+                    }
+                }
+
+                LinuxRuntimeManager.sendChatStream(
+                    sessionId = sid,
+                    message = cleanPrompt,
+                    workspace = workspace,
+                    mode = activeMode,
+                    provider = activeProvider,
+                    model = activeModel,
+                    forceManual = forceManual,
+                    effort = activeEffort,
+                    attachments = currentAttachments,
+                    onMeta = { meta ->
+                        receivedMeta = meta
+                        val currentList = _messages.value.toMutableList()
+                        val idx = currentList.indexOfLast { it.id == assistantId }
+                        if (idx != -1) {
+                            currentList[idx] = currentList[idx].copy(hubMeta = meta)
+                            _messages.value = currentList
+                        }
+                    },
+                    onConnectionCreated = { conn ->
+                        activeConnection = conn
+                    },
+                    onStatus = { st ->
+                        val cleanSt = st.trim()
+                        if (cleanSt.isNotEmpty()) {
+                            _liveStatus.value = cleanSt
+                            val steps = _thinkingSteps.value
+                            if (steps.lastOrNull() != cleanSt) {
+                                _thinkingSteps.value = (steps + cleanSt).takeLast(30)
+                            }
+                        }
+                    },
+                    onThinking = { kind, thoughtText ->
+                        val cleanThought = thoughtText.trim()
+                        if (cleanThought.isNotEmpty()) {
+                            val entries = _thinkingEntries.value
+                            val last = entries.lastOrNull()
+                            if (last == null || last.kind != kind || last.text != cleanThought) {
+                                val entry = ThinkingEntry(
+                                    kind = if (kind == "thought") "thought" else "step",
+                                    text = cleanThought,
+                                    timestampMs = System.currentTimeMillis()
+                                )
+                                _thinkingEntries.value = (entries + entry).takeLast(60)
+                            }
+                        }
+                    },
+                    onUiSync = { scope, target ->
+                        _uiSyncEvents.tryEmit(Pair(scope, target))
+                    },
+                    onActionPlan = { plan ->
+                        receivedActionPlan = plan
+                    },
+                    onSuggestions = { sugs ->
+                        receivedSuggestions = sugs
+                    },
+                    onDataWarning = { provider, text ->
+                        if (text.isNotBlank()) {
+                            _dataWarning.value = provider to text
+                        }
+                    },
+                    onDelta = { delta ->
+                        val now = System.currentTimeMillis()
+                        if (firstTokenAtMs == 0L) {
+                            firstTokenAtMs = now
+                            _slowActionState.value = null
+                            _liveStatus.value = "Menulis..."
+                        }
+                        lastTokenAtMs = now
+                        responseBuilder.append(delta)
+                        val textSoFar = sanitizeAgentText(responseBuilder.toString())
+                        val currentList = _messages.value.toMutableList()
+                        val idx = currentList.indexOfLast { it.id == assistantId }
+                        if (idx != -1) {
+                            currentList[idx] = currentList[idx].copy(
+                                text = textSoFar,
+                                isStreaming = true,
+                            )
+                            _messages.value = currentList
+                        }
+                    },
+                    onDone = { finalText ->
+                        watchdogJob?.cancel()
+                        activeConnection = null
+                        _slowActionState.value = null
+                        lastFailedPrompt = null
+                        val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                        val recordedSteps = _thinkingSteps.value
+                        val resolved = sanitizeAgentText(
+                            if (finalText.isNotBlank()) finalText else responseBuilder.toString()
+                        )
+                        val effectiveSuggestions = if (receivedSuggestions.isNotEmpty()) {
+                            receivedSuggestions
+                        } else if (workspace.isNullOrBlank()) {
+                            listOf("Buat Project Baru", "Riset Ide Niche")
+                        } else {
+                            listOf("Pecah ke Scenes", "Cari Stok Media", "Generate Voiceover")
+                        }
+                        val currentList = _messages.value.toMutableList()
+                        val idx = currentList.indexOfLast { it.id == assistantId }
+                        if (idx != -1) {
+                            currentList[idx] = currentList[idx].copy(
+                                text = resolved.ifBlank { "Selesai tanpa output teks." },
+                                isStreaming = false,
+                                processSteps = recordedSteps,
+                                processDurationMs = durationMs,
+                                actionPlan = receivedActionPlan,
+                                suggestions = effectiveSuggestions,
+                                hubMeta = receivedMeta
+                            )
+                            _messages.value = currentList
+                        }
+                        _isStreaming.value = false
+                        _liveStatus.value = ""
+                        _thinkingStartTimeMs.value = null
+                        _thinkingEntries.value = emptyList()
+                        refreshSessions()
+                    },
+                    onError = { err ->
+                        watchdogJob?.cancel()
+                        activeConnection = null
+                        _slowActionState.value = null
+                        val textSoFar = sanitizeAgentText(responseBuilder.toString())
+                        val currentList = _messages.value.toMutableList()
+                        val idx = currentList.indexOfLast { it.id == assistantId }
+                        if (idx != -1) {
+                            if (textSoFar.isNotBlank()) {
+                                currentList[idx] = currentList[idx].copy(
+                                    text = "$textSoFar\n\nError: $err",
+                                    isStreaming = false,
+                                )
+                            } else {
+                                currentList.removeAt(idx)
+                            }
+                            _messages.value = currentList
+                        }
+                        _errorMessage.value = err
+                        _lastError.value = err
+                        _isStreaming.value = false
+                        _liveStatus.value = ""
+                        _thinkingStartTimeMs.value = null
+                        _thinkingEntries.value = emptyList()
+                        refreshSessions()
+                    }
+                )
+            } finally {
+                watchdogJob?.cancel()
+                LinuxRuntimeManager.activeRequestsCount = (LinuxRuntimeManager.activeRequestsCount - 1).coerceAtLeast(0)
+            }
         }
 
         return true

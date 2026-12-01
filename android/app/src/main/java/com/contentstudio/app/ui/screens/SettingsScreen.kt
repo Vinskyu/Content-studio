@@ -5,8 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,8 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.runtime.StudioRepository
-import com.contentstudio.app.ui.theme.StudioChoiceRow
+import com.contentstudio.app.ui.components.StudioBottomBar
+import com.contentstudio.app.ui.components.StudioRootTab
 import com.contentstudio.app.ui.theme.StudioDesignSystem
 import com.contentstudio.app.ui.theme.StudioListRow
 import com.contentstudio.app.ui.theme.StudioRowDivider
@@ -27,7 +36,6 @@ import com.contentstudio.app.ui.theme.StudioSheetTitle
 import com.contentstudio.app.ui.theme.StudioStatusDot
 import com.contentstudio.app.ui.theme.StudioTopBar
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val DS = StudioDesignSystem
@@ -36,15 +44,13 @@ private val DS = StudioDesignSystem
 fun SettingsScreen(
     onBack: (() -> Unit)? = null,
     onOpenApiKeys: () -> Unit,
-    onOpenExtensions: () -> Unit,
-    onOpenVoiceover: () -> Unit,
     onOpenCallHistory: () -> Unit = {},
     onOpenAgentDiagnostics: () -> Unit = {},
-    onSelectTab: (com.contentstudio.app.ui.components.StudioRootTab) -> Unit = {},
+    onSelectTab: (StudioRootTab) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val status by StudioRepository.runtimeStatus.collectAsState()
-    val models by StudioRepository.modelsState.collectAsState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val coreSha by LinuxRuntimeManager.coreSha256.collectAsState()
     var showRuntime by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -52,76 +58,98 @@ fun SettingsScreen(
         withContext(Dispatchers.IO) { StudioRepository.refreshModels() }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DS.BgCanvas),
-    ) {
-        StudioTopBar(title = "Pengaturan", onBack = onBack)
-        StudioRowDivider()
+    Scaffold(
+        containerColor = DS.BgCanvas,
+        bottomBar = {
+            StudioBottomBar(
+                selected = StudioRootTab.SETTINGS,
+                onSelect = onSelectTab,
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .background(DS.BgCanvas),
+        ) {
+            StudioTopBar(title = "Pengaturan", onBack = onBack)
+            StudioRowDivider()
 
-        StudioListRow(
-            title = "Agen",
-            subtitle = "Status provider dan model terpilih",
-            onClick = onOpenAgentDiagnostics,
-        )
-        StudioRowDivider()
-        StudioListRow(
-            title = "API Keys",
-            onClick = onOpenApiKeys,
-        )
-        StudioRowDivider()
-        StudioListRow(
-            title = "Runtime",
-            subtitle = if (status.bridgeReady) "Aktif" else "Nonaktif",
-            onClick = { showRuntime = true },
-            trailing = { StudioStatusDot(done = status.bridgeReady) },
-        )
-        StudioRowDivider()
-        StudioListRow(
-            title = "Voiceover cepat",
-            onClick = onOpenVoiceover,
-        )
-        StudioRowDivider()
-        StudioListRow(
-            title = "Riwayat panggilan",
-            subtitle = "Agen · 100 panggilan terakhir",
-            onClick = onOpenCallHistory,
-        )
-        StudioRowDivider()
-        StudioListRow(
-            title = "Ekstensi",
-            onClick = onOpenExtensions,
-        )
-        StudioRowDivider()
-        Box(modifier = Modifier.weight(1f))
-        com.contentstudio.app.ui.components.StudioBottomBar(
-            selected = com.contentstudio.app.ui.components.StudioRootTab.SETTINGS,
-            onSelect = onSelectTab,
-        )
+            StudioListRow(
+                title = "Agen & Model",
+                subtitle = "Status provider utama, opsional CLI, dan tes nyata",
+                onClick = onOpenAgentDiagnostics,
+            )
+            StudioRowDivider()
+            StudioListRow(
+                title = "API Keys",
+                subtitle = "Kunci gratis tanpa kartu kredit dan Cloudflare ACCOUNT_ID:TOKEN",
+                onClick = onOpenApiKeys,
+            )
+            StudioRowDivider()
+            StudioListRow(
+                title = "Runtime & Penyimpanan",
+                subtitle = if (status.bridgeReady) "Aktif" else "Nonaktif",
+                onClick = { showRuntime = true },
+                trailing = { StudioStatusDot(done = status.bridgeReady) },
+            )
+            StudioRowDivider()
+            StudioListRow(
+                title = "Riwayat Panggilan",
+                subtitle = "100 panggilan terakhir (kunci tersensor)",
+                onClick = onOpenCallHistory,
+            )
+            StudioRowDivider()
+            Box(modifier = Modifier.weight(1f))
+        }
     }
 
     if (showRuntime) {
         StudioSheet(onDismiss = { showRuntime = false }) {
-            StudioSheetTitle(title = "Runtime")
+            StudioSheetTitle(title = "Runtime & Penyimpanan")
             Column(verticalArrangement = Arrangement.spacedBy(DS.Space10)) {
-                RuntimeLine("Server", if (status.serverRunning) "Berjalan" else "Berhenti")
-                RuntimeLine("Bridge", if (status.bridgeReady) "Siap" else "Belum siap")
+                RuntimeLine("Status /health", if (status.bridgeReady) "Aktif" else "Terputus")
+                RuntimeLine("Server lokal", if (status.serverRunning) "Berjalan" else "Berhenti")
                 RuntimeLine("Port", status.port.toString())
-                RuntimeLine("Proyek", status.activeWorkspace.ifBlank { "—" })
+                RuntimeLine("core_sha256", if (coreSha.isNotBlank()) coreSha.take(16) else "—")
                 if (!status.lastError.isNullOrBlank()) {
                     RuntimeLine("Error", status.lastError.orEmpty())
                 }
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = DS.Space8),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DS.Space8),
             ) {
                 StudioStatusDot(done = status.bridgeReady)
                 Text(
                     text = if (status.bridgeReady) "Terhubung" else "Terputus",
                     style = DS.TypeMeta,
-                    modifier = Modifier,
+                )
+            }
+            Button(
+                onClick = {
+                    showRuntime = false
+                    LinuxRuntimeManager.startSetup(context, forceRetry = true)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = DS.Space12)
+                    .heightIn(min = DS.TouchTarget),
+                shape = DS.ShapeButton,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DS.Accent,
+                    contentColor = DS.TextOnLight,
+                ),
+            ) {
+                Text(
+                    text = "Perbaiki / Unduh Ulang Runtime",
+                    style = DS.TypeHeader,
+                    color = DS.TextOnLight,
                 )
             }
         }

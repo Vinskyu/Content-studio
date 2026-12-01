@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,78 +76,91 @@ fun GalleryScreen(
     val projects = if (nicheFilter.isBlank()) tree.projects else
         tree.projects.filter { it.niche == nicheFilter }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DS.BgCanvas),
-    ) {
-        StudioTopBar(
-            title = "Galeri",
-            subtitle = if (tree.projects.isEmpty()) "Belum ada hasil" else
-                "${tree.projects.size} proyek",
-            actions = {
-                StudioTextAction(
-                    text = "Muat ulang",
-                    onClick = {
-                        kotlinx.coroutines.MainScope().launchReload()
-                    },
-                )
-            },
-        )
-
-        if (niches.isNotEmpty()) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = DS.Space16, vertical = DS.Space8),
-                horizontalArrangement = Arrangement.spacedBy(DS.Space8),
-            ) {
-                item {
-                    StudioFilterChip(
-                        label = "Semua",
-                        selected = nicheFilter.isBlank(),
-                        onClick = { nicheFilter = "" },
+    Scaffold(
+        containerColor = DS.BgCanvas,
+        bottomBar = {
+            StudioBottomBar(selected = StudioRootTab.GALLERY, onSelect = onSelectTab)
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .background(DS.BgCanvas),
+        ) {
+            StudioTopBar(
+                title = "Galeri",
+                subtitle = if (tree.projects.isEmpty()) "Belum ada hasil" else
+                    "${tree.projects.size} proyek",
+                actions = {
+                    StudioTextAction(
+                        text = "Muat ulang",
+                        onClick = {
+                            kotlinx.coroutines.MainScope().launchReload()
+                        },
                     )
-                }
-                items(niches, key = { it }) { niche ->
-                    StudioFilterChip(
-                        label = niche,
-                        selected = nicheFilter == niche,
-                        onClick = { nicheFilter = if (nicheFilter == niche) "" else niche },
-                    )
-                }
-            }
-        }
-
-        when {
-            !loaded -> StudioSkeletonGrid()
-            projects.isEmpty() -> StudioEmptyState(
-                text = "Belum ada hasil render atau bahan.",
-                actionLabel = "Buka Proyek",
-                onAction = { onSelectTab(StudioRootTab.PROJECTS) },
+                },
             )
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(DS.Space16),
-                horizontalArrangement = Arrangement.spacedBy(DS.Space12),
-                verticalArrangement = Arrangement.spacedBy(DS.Space12),
-            ) {
-                items(projects, key = { it.projectId }) { project ->
-                    GalleryFolderCard(project) { openGalleryProject(project, onOpenProject) }
-                }
-                if (projects.size == 1) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            text = "Ketuk folder untuk melihat hasil.",
-                            style = DS.TypeMeta,
-                            color = DS.TextMuted,
+
+            if (niches.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = DS.Space16, vertical = DS.Space8),
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+                ) {
+                    item {
+                        StudioFilterChip(
+                            label = "Semua",
+                            selected = nicheFilter.isBlank(),
+                            onClick = { nicheFilter = "" },
+                        )
+                    }
+                    items(niches, key = { it }) { niche ->
+                        StudioFilterChip(
+                            label = niche,
+                            selected = nicheFilter == niche,
+                            onClick = { nicheFilter = if (nicheFilter == niche) "" else niche },
                         )
                     }
                 }
             }
-        }
 
-        StudioBottomBar(selected = StudioRootTab.GALLERY, onSelect = onSelectTab)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize(),
+            ) {
+                when {
+                    !loaded -> StudioSkeletonGrid()
+                    projects.isEmpty() -> StudioEmptyState(
+                        text = "Belum ada hasil render atau bahan.",
+                        actionLabel = "Buka Beranda",
+                        onAction = { onSelectTab(StudioRootTab.PROJECTS) },
+                    )
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(DS.Space16),
+                        horizontalArrangement = Arrangement.spacedBy(DS.Space12),
+                        verticalArrangement = Arrangement.spacedBy(DS.Space12),
+                    ) {
+                        items(projects, key = { it.projectId }) { project ->
+                            GalleryFolderCard(project) { openGalleryProject(project, onOpenProject) }
+                        }
+                        if (projects.size == 1) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    text = "Ketuk folder untuk melihat hasil.",
+                                    style = DS.TypeMeta,
+                                    color = DS.TextMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

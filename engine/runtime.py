@@ -136,3 +136,71 @@ def load_runtime_env() -> Dict[str, str]:
         except Exception:
             pass
     return env_vars
+
+
+def atomic_write_text(path: str, content: str) -> bool:
+    """Tulis file secara atomik (.tmp -> flush -> fsync -> rename)."""
+    import json  # noqa: F401
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def atomic_write_json(path: str, data: Any, indent: int = 2) -> bool:
+    """Tulis JSON secara atomik (.tmp -> flush -> fsync -> rename)."""
+    import json
+    return atomic_write_text(path, json.dumps(data, indent=indent, ensure_ascii=False))
+
+
+def redact_secrets(text: str, extra_secrets: Optional[Any] = None) -> str:
+    """Sensor seluruh API key, Bearer token, dan ACCOUNT_ID:TOKEN dari teks/log/galat."""
+    import re
+    if not text:
+        return ""
+    out = str(text)
+    if extra_secrets:
+        for secret in extra_secrets:
+            s = str(secret or "").strip()
+            if len(s) >= 6:
+                out = out.replace(s, "[REDACTED]")
+                if ":" in s:
+                    acct, tok = s.split(":", 1)
+                    if len(acct.strip()) >= 6:
+                        out = out.replace(acct.strip(), "[REDACTED_ACCOUNT]")
+                    if len(tok.strip()) >= 6:
+                        out = out.replace(tok.strip(), "[REDACTED_TOKEN]")
+    patterns = [
+        (r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*", r"\1[REDACTED]"),
+        (r"\bgsk_[A-Za-z0-9_-]{8,}", "gsk_[REDACTED]"),
+        (r"\bAIza[A-Za-z0-9_-]{12,}", "AIza[REDACTED]"),
+        (r"\bsk-or-v1-[A-Za-z0-9_-]{8,}", "sk-or-v1-[REDACTED]"),
+        (r"\bsk-[A-Za-z0-9_-]{12,}", "sk-[REDACTED]"),
+        (r"\bnvapi-[A-Za-z0-9_-]{8,}", "nvapi-[REDACTED]"),
+        # Cloudflare ACCOUNT_ID:TOKEN atau kredensial pasangan colon panjang
+        (r"\b[0-9a-fA-F]{16,}:[A-Za-z0-9_=-]{12,}\b", "[REDACTED_ACCOUNT:TOKEN]"),
+        (r"\b[A-Za-z0-9_-]{20,}:[A-Za-z0-9_=-]{16,}\b", "[REDACTED_CRED]"),
+        # URL query key=...
+        (r"(?i)([?&](?:key|api_key|token|access_token)=)[^&\s]+", r"\1[REDACTED]"),
+    ]
+    for pat, repl in patterns:
+        out = re.sub(pat, repl, out)
+    return out
+

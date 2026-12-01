@@ -273,7 +273,8 @@ def _raise_for_http(provider: str, exc: "urllib.error.HTTPError") -> None:
     except Exception:
         retry_after = 0
     try:
-        body = exc.read().decode("utf-8", errors="replace")[:400]
+        from engine.runtime import redact_secrets
+        body = redact_secrets(exc.read().decode("utf-8", errors="replace")[:400])
     except Exception:
         body = ""
     raise HubError(status, body or f"HTTP {status}", provider, retry_after)
@@ -281,8 +282,11 @@ def _raise_for_http(provider: str, exc: "urllib.error.HTTPError") -> None:
 
 def _post_json(provider: str, url: str, headers: Dict[str, str],
                payload: Dict[str, Any], timeout: float = 180.0) -> Dict[str, Any]:
+    from engine.runtime import redact_secrets
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    send_headers = dict(headers)
+    send_headers.setdefault("Connection", "keep-alive")
+    req = urllib.request.Request(url, data=data, headers=send_headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             ut.update_from_headers(provider, _headers_to_dict(resp.headers))
@@ -294,19 +298,21 @@ def _post_json(provider: str, url: str, headers: Dict[str, str],
             pass
         _raise_for_http(provider, exc)
     except Exception as exc:
-        raise HubError(0, f"Koneksi gagal: {exc}", provider)
+        raise HubError(0, redact_secrets(f"Koneksi gagal: {exc}"), provider)
     try:
         return json.loads(body)
     except Exception:
-        raise HubError(0, f"Respons bukan JSON valid: {body[:200]}", provider)
+        raise HubError(0, redact_secrets(f"Respons bukan JSON valid: {body[:200]}"), provider)
 
 
 def _post_sse(provider: str, url: str, headers: Dict[str, str],
               payload: Dict[str, Any], timeout: float = 300.0):
     """Baca Server-Sent Events dan hasilkan setiap objek JSON `data:`."""
+    from engine.runtime import redact_secrets
     data = json.dumps(payload).encode("utf-8")
     send_headers = dict(headers)
     send_headers["Accept"] = "text/event-stream"
+    send_headers.setdefault("Connection", "keep-alive")
     req = urllib.request.Request(url, data=data, headers=send_headers, method="POST")
     try:
         resp = urllib.request.urlopen(req, timeout=timeout)
@@ -317,7 +323,7 @@ def _post_sse(provider: str, url: str, headers: Dict[str, str],
             pass
         _raise_for_http(provider, exc)
     except Exception as exc:
-        raise HubError(0, f"Koneksi gagal: {exc}", provider)
+        raise HubError(0, redact_secrets(f"Koneksi gagal: {exc}"), provider)
     with resp:
         try:
             ut.update_from_headers(provider, _headers_to_dict(resp.headers))
@@ -1190,9 +1196,14 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
 
 
 def antigravity_ready() -> bool:
-    """Antigravity siap bila CLI/login bawaannya benar-benar tersedia."""
+    """Antigravity siap bila binary terpasang DAN marker login nyata ada."""
     try:
-        return bool(_cli_binary("antigravity"))
+        if not _cli_binary("antigravity"):
+            return False
+        if os.environ.get("CONTENTSTUDIO_ANTIGRAVITY_FORCE_READY") == "1":
+            return True
+        home = os.environ.get("HOME") or os.path.expanduser("~")
+        return os.path.exists(os.path.join(home, ".antigravity_auth_ok"))
     except Exception:
         return False
 
@@ -1207,27 +1218,38 @@ def _free_pool_with_cli(pid: str, cfg: Dict[str, Any]) -> bool:
 def no_candidate_cause(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Sebab nyata saat tidak ada kandidat sama sekali (K3).
 
-    Sebab permanen (belum login, belum ada kunci, kumpulan model kosong)
+    Sebab permanen (belum ada kunci, kumpulan model kosong, Kilo offline)
     TIDAK boleh masuk antrean: hasilnya satu pesan + satu aksi. Menunggu
     hanya diberikan untuk limit nyata dengan waktu reset yang diketahui.
     """
     cfg = cfg or pc.load_config()
     antigravity = antigravity_ready()
     keyed: List[str] = []
+    keyless: List[str] = []
     empty_models: List[str] = []
+    empty_keyless: List[str] = []
     for pid in pc.DIRECT_PROVIDERS:
-        if not pc.resolve_key(pid, cfg):
+        meta = pc.PROVIDER_META.get(pid) or {}
+        is_keyless = bool(meta.get("key_optional"))
+        has_key = bool(pc.resolve_key(pid, cfg))
+        if not has_key and not is_keyless:
             continue
-        keyed.append(pid)
-        if not ((cfg.get("verified_models") or {}).get(pid) or []):
-            empty_models.append(pid)
+        models = (cfg.get("verified_models") or {}).get(pid) or []
+        if has_key:
+            keyed.append(pid)
+            if not models:
+                empty_models.append(pid)
+        elif is_keyless:
+            keyless.append(pid)
+            if not models:
+                empty_keyless.append(pid)
 
-    if not antigravity and not keyed:
+    if not antigravity and not keyed and not keyless:
         return {
             "cause": "no_credentials",
             "wait_seconds": 0,
-            "message": ("Belum ada kunci API dan Antigravity belum login. "
-                        "Tambahkan satu kunci atau login Antigravity."),
+            "message": ("Belum ada kunci API aktif. Tambahkan satu kunci gratis "
+                        "(Groq, Gemini, OpenRouter, atau Cloudflare) di API Keys."),
             "action": "open_api_keys",
             "actionLabel": "Buka API Keys",
         }
@@ -1244,7 +1266,7 @@ def no_candidate_cause(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     # Limit nyata: pilih reset terdekat dari provider yang punya kandidat.
     best_wait = 0
     best_provider = ""
-    for pid in (["antigravity"] if antigravity else []) + keyed:
+    for pid in (["antigravity"] if antigravity else []) + keyed + keyless:
         remaining = qg.cooldown_remaining(pid)
         if remaining > 0 and (best_wait == 0 or remaining < best_wait):
             best_wait, best_provider = remaining, pid
@@ -1257,6 +1279,16 @@ def no_candidate_cause(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             "message": f"Limit {best_provider} sampai {target}. Bisa menunggu atau pilih agen lain.",
             "action": "open_agent_picker",
             "actionLabel": "Pilih agen lain",
+        }
+
+    if keyless and empty_keyless and not keyed and not antigravity:
+        return {
+            "cause": "no_credentials",
+            "wait_seconds": 0,
+            "message": ("Kilo Gateway sedang offline atau daftar modelnya belum termuat. "
+                        "Tambahkan kunci gratis (Groq, Gemini, OpenRouter, atau Cloudflare) di API Keys."),
+            "action": "open_api_keys",
+            "actionLabel": "Buka API Keys",
         }
 
     return {
@@ -1298,11 +1330,9 @@ def _thinking_for(auto_free: bool, prefs: Dict[str, Any], task_type: str,
 
 
 def _capability_probe(provider: str, model: str, cfg: Dict[str, Any]) -> str:
-    """Uji kemampuan ringan SATU kali saat model pertama kali dipakai.
-
-    Gagal -> model ditandai perlu dicurigai dan turun dari Auto, tetapi masih
-    bisa dipilih manual. Hanya model yang benar-benar akan dipakai diuji.
-    """
+    """Uji kemampuan ringan opsional (mati secara default agar hemat kuota gratis)."""
+    if os.environ.get("CONTENTSTUDIO_ENABLE_PROBE") != "1":
+        return ""
     if os.environ.get("CONTENTSTUDIO_DISABLE_PROBE"):
         return ""
     if provider in pc.CLI_PROVIDERS or not provider:
@@ -1362,6 +1392,7 @@ def run_agent_turn(
     event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     timeout: float = 180.0,
     force_manual: bool = False,
+    bypass_cooldown: bool = False,
 ) -> Dict[str, Any]:
     """Eksekusi satu giliran agen lewat hub: route → handoff → fallback → record.
 
@@ -1512,6 +1543,7 @@ def run_agent_turn(
                 "cause": reason["cause"], "meta": meta, "steps": []}
 
     backup_model = False
+    max_switches = int(model_policy.queue_policy().get("max_provider_switches") or 1)
     try:
         outcome = qg.run(
             candidates, _invoke,
@@ -1520,7 +1552,8 @@ def run_agent_turn(
             allow_fallback=allow_fallback,
             conversation_id=session_id or workspace or "",
             require_free=auto_free,
-            max_calls_limit=2 if auto_free else 1,
+            max_calls_limit=(1 + max(0, max_switches)) if auto_free else 1,
+            bypass_cooldown=bypass_cooldown,
         )
     except qg.GovernorError as exc:
         if auto_free and (int(exc.status) in (0, 408, 409, 429) or int(exc.status) >= 500):

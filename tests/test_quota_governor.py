@@ -53,6 +53,9 @@ class GovernorTest(unittest.TestCase):
         row["rate_per_minute"] = rate
         row["next_allowed_at"] = 0
         row["cooldown_until"] = 0
+        mc = state.get("model_cooldowns") or {}
+        for k in [key for key in mc if key.startswith(f"{provider.lower()}:")]:
+            mc.pop(k, None)
         qg.save_state(state)
 
     def _ok(self, name="ok"):
