@@ -34,7 +34,7 @@ from engine.runtime import get_root_dir
 
 CONFIG_REL_PATH = os.path.join("config", "providers.json")
 
-DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "custom")
+DIRECT_PROVIDERS = ("gemini", "groq", "openrouter", "nvidia", "custom")
 CLI_PROVIDERS = ("antigravity",)
 PROVIDER_IDS = CLI_PROVIDERS + DIRECT_PROVIDERS
 
@@ -70,6 +70,15 @@ PROVIDER_META: Dict[str, Dict[str, Any]] = {
         "format": "openai",
         "base_url": "https://openrouter.ai/api/v1",
         "env_keys": ["OPENROUTER_API_KEY"],
+        "needs_account_id": False,
+    },
+    "nvidia": {
+        "label": "NVIDIA NIM",
+        "kind": "direct",
+        "format": "openai",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "docs": "https://integrate.api.nvidia.com/v1/models",
+        "env_keys": ["NVIDIA_API_KEY", "NVIDIA_NIM_API_KEY"],
         "needs_account_id": False,
     },
     "custom": {
@@ -113,6 +122,7 @@ PROVIDER_MODELS: Dict[str, List[Dict[str, Any]]] = {
     "gemini": [],
     "groq": [],
     "openrouter": [],
+    "nvidia": [],
     "custom": [],
 }
 
@@ -120,6 +130,7 @@ DEFAULT_FALLBACK_ORDER = [
     "groq",
     "gemini",
     "openrouter",
+    "nvidia",
     "antigravity",
     "custom",
 ]
@@ -488,6 +499,23 @@ def verify_and_fetch_models(provider: str, api_key: str = "",
                     continue
                 caps = _caps(multimodal=False, tools=True, reasoning=False, speed="ultra")
                 models.append(_model(mid, mid, caps, m.get("context_window") or 131072))
+
+        elif provider == "nvidia":
+            # NVIDIA NIM kompatibel OpenAI: daftar model dari /models.
+            base = (base_url or resolve_base_url("nvidia", cfg)).rstrip("/")
+            url = f"{base}/models"
+            req = urllib.request.Request(
+                url,
+                headers={"Authorization": f"Bearer {key}", "User-Agent": "ContentStudio/1"},
+            )
+            with _open(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for m in data.get("data") or []:
+                mid = str(m.get("id") or "")
+                if not mid:
+                    continue
+                caps = _caps(multimodal=False, tools=True, reasoning=False, speed="fast")
+                models.append(_model(mid, mid, caps, 131072))
 
         elif provider == "openrouter":
             # 1. Cek autentikasi key

@@ -460,6 +460,18 @@ def _remember_sticky(conversation_id: str, provider: str, model: str) -> None:
 
 # ── Kebijakan gagal ──────────────────────────────────────────────────────────
 
+def _record_history(provider: str, model: str, task_type: str, tokens: int,
+                    status: str, latency_ms: int, reason: str, calls: int) -> None:
+    """Catat metadata panggilan; tidak pernah menyimpan kunci atau header."""
+    try:
+        from engine import call_history
+        call_history.record(provider=provider, model=model, task_type=task_type,
+                            tokens=tokens, status=status, latency_ms=latency_ms,
+                            reason=reason, calls=calls)
+    except Exception:
+        return
+
+
 def classify(exc: Exception) -> Dict[str, Any]:
     status = int(getattr(exc, "status", 0) or 0)
     retry_after = int(getattr(exc, "retry_after", 0) or 0)
@@ -567,6 +579,9 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
                         decision["status"], decision["reason"], provider=provider,
                         retry_after=int(getattr(exc, "retry_after", 0) or 0),
                     ) from exc
+                _record_history(provider, str(candidate.get("model") or ""), task_type,
+                                0, str(decision["status"]), int(latency_ms),
+                                decision["reason"], calls)
                 _note_failure(state, provider, decision["status"], decision["reason"])
                 if decision["status"] == 429:
                     _note_throttled(state, provider, decision.get("retry_after") or 0)
@@ -586,6 +601,17 @@ def run(candidates: List[Dict[str, Any]], invoke: Callable[[Dict[str, Any]], Dic
             state = load_state()
             _note_success(state, provider, latency_ms)
             save_state(state)
+            _record_history(
+                provider,
+                str(result.get("model") or candidate.get("model") or ""),
+                task_type,
+                int(result.get("tokens") or 0),
+                "ok",
+                int(latency_ms),
+                (f"pindah dari {switched_from}" if switched_from else
+                 (f"menunggu {round(waited_total, 1)} dtk" if waited_total else "")),
+                calls,
+            )
             _remember_sticky(conversation_id, provider, str(candidate.get("model") or ""))
             outcome = {
                 "provider": provider,

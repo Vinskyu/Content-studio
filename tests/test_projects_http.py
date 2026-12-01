@@ -250,7 +250,7 @@ class ProjectsHttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["auto"]["id"], "auto")
         ids = [a["id"] for a in payload["agents"]]
-        self.assertEqual(ids, ["antigravity", "groq", "gemini", "openrouter"])
+        self.assertEqual(ids, ["antigravity", "groq", "gemini", "openrouter", "nvidia"])
         for agent in payload["agents"]:
             self.assertIn("ready", agent)
             self.assertIn("models", agent)
