@@ -317,6 +317,184 @@ def select_best_route(task_profile: Dict[str, Any], catalog: Dict[str, Any],
     }
 
 
+# ---------------------------------------------------------------------------
+# Resolusi rute nyata: Manual 100% dipatuhi, Auto mengejar KUALITAS (bukan latensi)
+# ---------------------------------------------------------------------------
+
+SPEED_RANK = {"ultra": 0, "fast": 1, "deep": 3}
+QUALITY_MARKERS = ("r1", "reason", "thinking", "pro", "opus", "sonnet", "large", "120b", "72b", "70b")
+
+
+def _route_quality_score(route: Dict[str, Any], model_meta: Optional[Dict[str, Any]] = None) -> int:
+    """Skor kualitas: reasoning & kedalaman menang; kecepatan hanya pengali kecil."""
+    caps = route.get("capabilities") or {}
+    score = 0
+    if caps.get("reasoning"):
+        score += 60
+    if caps.get("tools"):
+        score += 20
+    if caps.get("multimodal"):
+        score += 10
+    score += SPEED_RANK.get(str(caps.get("speed") or "fast"), 1) * 10
+    model_id = str(route.get("model") or route.get("model_id") or "").lower()
+    if any(m in model_id for m in QUALITY_MARKERS):
+        score += 8
+    ctx = (model_meta or {}).get("context_window") or 0
+    try:
+        if int(ctx) >= 200000:
+            score += 4
+    except Exception:
+        pass
+    return score
+
+
+def _capability_warning(profile: Dict[str, Any], route: Dict[str, Any]) -> Optional[str]:
+    caps = route.get("capabilities") or {}
+    if profile.get("requires_multimodal") and not caps.get("multimodal") and route.get("kind") != "cli":
+        return "Model terpilih tidak multimodal padahal tugas butuh visual."
+    if profile.get("requires_tools") and not caps.get("tools") and route.get("kind") != "cli":
+        return "Model terpilih tidak mendukung tool-calling padahal tugas butuh tools."
+    return None
+
+
+def resolve_route(config: Dict[str, Any], task_profile: Dict[str, Any],
+                  catalog: Dict[str, Any], usage_tracker: Any = None) -> Dict[str, Any]:
+    """
+    RUTE FINAL yang dipakai agent.
+
+    * mode Manual (active_provider != 'auto'): provider+model user dipakai APA ADANYA,
+      tanpa ditimpa fallback (fallback_chain kosong). Bila tidak tersedia → status
+      error yang jujur, bukan diam-diam pindah model.
+    * mode Auto: kandidat dipilih berdasarkan KUALITAS/reasoning, bukan latensi.
+    """
+    cfg = config or {}
+    profile = task_profile or {}
+    providers = _provider_lookup(catalog)
+    active_provider = str(cfg.get("active_provider") or "auto").lower()
+    active_model = str(cfg.get("active_model") or "smart-auto")
+
+    if active_provider and active_provider != "auto":
+        provider = providers.get(active_provider)
+        if not provider:
+            return {
+                "status": "error", "mode": "manual", "provider": None, "model": None,
+                "fallback_chain": [], "overrode_manual": False,
+                "message": f"Provider manual '{active_provider}' tidak ada di katalog.",
+                "task_type": profile.get("task_type"),
+            }
+        if not provider.get("configured"):
+            return {
+                "status": "error", "mode": "manual", "provider": active_provider,
+                "model": active_model, "fallback_chain": [], "overrode_manual": False,
+                "message": f"Provider manual '{active_provider}' belum dikonfigurasi (tanpa key). "
+                           "Mode Manual tidak ditimpa fallback.",
+                "task_type": profile.get("task_type"),
+            }
+        models = provider.get("models") or []
+        chosen = None
+        if active_model and active_model != "smart-auto":
+            for m in models:
+                if str(m.get("id")) == active_model:
+                    chosen = m
+                    break
+        if chosen is None:
+            chosen = models[0] if models else None
+        if chosen is None:
+            return {
+                "status": "error", "mode": "manual", "provider": active_provider,
+                "model": active_model, "fallback_chain": [], "overrode_manual": False,
+                "message": f"Provider manual '{active_provider}' tidak punya model.",
+                "task_type": profile.get("task_type"),
+            }
+        route = {
+            "provider": active_provider,
+            "provider_label": provider.get("label"),
+            "kind": provider.get("kind"),
+            "model": chosen.get("id"),
+            "model_label": chosen.get("label"),
+            "capabilities": chosen.get("capabilities") or {},
+        }
+        warning = _capability_warning(profile, route)
+        return {
+            "status": "ok", "mode": "manual", **route,
+            "requested_provider": active_provider, "requested_model": active_model,
+            "fallback_chain": [], "overrode_manual": False,
+            "capability_warning": warning,
+            "task_type": profile.get("task_type"),
+            "label": profile.get("label"),
+        }
+
+    selected = select_best_route(profile, catalog, usage_tracker)
+    if not selected.get("provider"):
+        return {
+            "status": "error", "mode": "auto", "provider": None, "model": None,
+            "fallback_chain": [], "overrode_manual": False,
+            "message": "Tidak ada provider terkonfigurasi yang memenuhi kebutuhan tugas.",
+            "task_type": profile.get("task_type"),
+        }
+
+    candidates = [selected] + list(selected.get("fallback_chain") or [])
+    model_index = {}
+    for pid, models in (catalog.get("models") or {}).items():
+        for m in models or []:
+            model_index[(str(pid).lower(), str(m.get("id")))] = m
+    scored = []
+    for idx, cand in enumerate(candidates):
+        meta = model_index.get((str(cand.get("provider")).lower(), str(cand.get("model"))))
+        scored.append((_route_quality_score(cand, meta), -idx, cand, meta))
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    best_score, _, best, best_meta = scored[0]
+    rest = [c for (s, _, c, _m) in scored[1:]]
+    speed_chosen = (selected.get("capabilities") or {}).get("speed")
+    return {
+        "status": "ok", "mode": "auto",
+        "provider": best.get("provider"),
+        "provider_label": best.get("provider_label"),
+        "kind": best.get("kind"),
+        "model": best.get("model"),
+        "model_label": best.get("model_label"),
+        "capabilities": best.get("capabilities") or {},
+        "context_window": (best_meta or {}).get("context_window"),
+        "quality_score": best_score,
+        "fallback_chain": rest,
+        "overrode_manual": False,
+        "selection_reason": "Kualitas/reasoning tertinggi untuk tugas '%s' (bukan latensi tercepat)." % profile.get("task_type"),
+        "priority_speed": speed_chosen,
+        "capability_warning": _capability_warning(profile, best),
+        "task_type": profile.get("task_type"),
+        "label": profile.get("label"),
+    }
+
+
+def honest_model_label(provider: Optional[str], model: Optional[str],
+                       requested_provider: str = "", requested_model: str = "",
+                       fallback_from: str = "") -> Dict[str, Any]:
+    """Label model yang JUJUR: sebut model nyata, tandai fallback & ketidakcocokan."""
+    prov = str(provider or "").strip()
+    mdl = str(model or "").strip()
+    if not prov:
+        return {"label": "Belum ada model aktif", "provider": "", "model": "",
+                "is_fallback": False, "mismatch": False, "honest": True}
+    is_fallback = bool(fallback_from) and fallback_from.lower() != prov.lower()
+    mismatch = bool(requested_provider and requested_provider.lower() not in ("", "auto")
+                    and requested_provider.lower() != prov.lower())
+    label = f"{prov}/{mdl or 'default'}"
+    if is_fallback:
+        label += f" (fallback dari {fallback_from})"
+    elif mismatch:
+        label += f" (bukan {requested_provider}/{requested_model or 'auto'})"
+    return {
+        "label": label,
+        "provider": prov,
+        "model": mdl,
+        "requested_provider": requested_provider,
+        "requested_model": requested_model,
+        "is_fallback": is_fallback,
+        "mismatch": mismatch or is_fallback,
+        "honest": True,
+    }
+
+
 def cli_main(argv: Optional[List[str]] = None) -> int:
     import argparse
     import json

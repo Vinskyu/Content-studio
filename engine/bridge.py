@@ -550,3 +550,261 @@ def get_session_state() -> str:
             "has_api_key": False,
             "active_provider": "NONE"
         }, ensure_ascii=False)
+
+# ==============================================================================
+# 8. REFERENSI JANGKAR, PROJECT, CHAT TERISOLASI, PROPOSAL, GALERI, SIAP UPLOAD
+#    (V3.7 — jembatan Beranda→Project, seluruhnya lewat engine.workspace_anchor)
+# ==============================================================================
+
+def _wa():
+    from engine import workspace_anchor
+    return workspace_anchor
+
+
+def _json_out(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def workspace_rules_get(workspace: str) -> str:
+    """Aturan Workspace + daftar Referensi Jangkar."""
+    try:
+        wa = _wa()
+        ws = wa.load_workspace_json(workspace)
+        return _json_out({
+            "status": "ok",
+            "workspace": ws["name"],
+            "rules": ws.get("rules", ""),
+            "rules_version": ws.get("rules_version", 1),
+            "reference_anchors": ws.get("reference_anchors", []),
+            "anchor_count": len(ws.get("reference_anchors", [])),
+        })
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def anchor_list(workspace: str) -> str:
+    try:
+        anchors = _wa().anchors_for_workspace(workspace)
+        return _json_out({"status": "ok", "workspace": workspace, "anchors": anchors, "total": len(anchors)})
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def anchor_add(workspace: str, payload_json: str = "{}") -> str:
+    """Tambah Referensi Jangkar (transkrip bersih + pembedahan 3 dimensi)."""
+    try:
+        body = json.loads(payload_json or "{}")
+        res = _wa().add_reference_anchor(
+            workspace,
+            source_url=str(body.get("source_url") or body.get("url") or ""),
+            source_title=str(body.get("source_title") or body.get("title") or ""),
+            transcript=str(body.get("transcript") or ""),
+            transcript_mode=str(body.get("transcript_mode") or "narasi"),
+            domain=str(body.get("domain") or ""),
+            mechanics=str(body.get("mechanics") or ""),
+            presentation_style=str(body.get("presentation_style") or ""),
+            confirmed=bool(body.get("confirmed", False)),
+        )
+        return _json_out(res)
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def anchor_edit(workspace: str, anchor_id: str, patch_json: str = "{}") -> str:
+    try:
+        patch = json.loads(patch_json or "{}")
+        return _json_out(_wa().edit_reference_anchor(workspace, anchor_id, patch))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def anchor_remove(workspace: str, anchor_id: str) -> str:
+    try:
+        return _json_out(_wa().remove_reference_anchor(workspace, anchor_id))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_create(workspace: str, project: str) -> str:
+    """1 Project per Workspace (penamaan bebas, anti-eps) + chat.json terisolasi."""
+    try:
+        return _json_out(_wa().create_project(workspace, project))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_list(workspace: str) -> str:
+    try:
+        import os as _os
+        wa = _wa()
+        base = _os.path.join(wa.workspace_dir(workspace), "projects")
+        items = []
+        if _os.path.isdir(base):
+            for name in sorted(_os.listdir(base)):
+                pj = _os.path.join(base, name, "project.json")
+                if _os.path.isfile(pj):
+                    items.append(wa.load_project_json(workspace, name))
+        return _json_out({"status": "ok", "workspace": workspace, "projects": items, "total": len(items)})
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_chat_load(workspace: str, project: str) -> str:
+    try:
+        return _json_out({"status": "ok", **_wa().load_chat_json(workspace, project)})
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_chat_append(workspace: str, project: str, role: str = "user", content: str = "") -> str:
+    try:
+        return _json_out(_wa().append_chat_message(workspace, project, role, content))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def home_chat_load() -> str:
+    try:
+        return _json_out({"status": "ok", **_wa().load_home_chat()})
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def home_chat_append(role: str = "user", content: str = "") -> str:
+    try:
+        return _json_out(_wa().append_home_message(role, content))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def proposal_save(workspace: str, payload_json: str = "{}") -> str:
+    """Simpan draf Kartu Usulan Workspace — TIDAK menulis workspace.json."""
+    try:
+        body = json.loads(payload_json or "{}")
+        return _json_out(_wa().save_proposal(workspace, body))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def proposal_confirm(workspace: str) -> str:
+    """Konfirmasi proposal.json → menulis workspace.json (satu-satunya jalur)."""
+    try:
+        return _json_out(_wa().confirm_proposal_to_workspace(workspace))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def gallery_list(workspace: str, kind: str = "all", project: str = "", ratio: str = "") -> str:
+    """Galeri per Workspace: Hasil Jadi vs Bahan Mentah, bebas file sampah."""
+    try:
+        return _json_out(_wa().list_gallery(workspace, kind, project, ratio))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def publish_kit_save(workspace: str, project: str, title: str = "",
+                     description: str = "", tags: str = "") -> str:
+    try:
+        return _json_out(_wa().save_publish_kit(workspace, project, title, description, tags))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def publish_kit_load(workspace: str, project: str) -> str:
+    try:
+        return _json_out(_wa().load_publish_kit(workspace, project))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def bridge_to_workspace(workspace: str, content: str, role: str = "user") -> str:
+    """Jembatan Beranda → Project baru di target <Workspace> (chat.json terisolasi)."""
+    try:
+        return _json_out(_wa().bridge_message_to_workspace(workspace, content, role))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def creative_brief_json(topic: str = "", format_scale: str = "short", platform: str = "") -> str:
+    """Jalur pembeda klise vs kreatif + retensi + karakter platform."""
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.creative_brief(topic, format_scale, platform))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def platform_profile_json(platform: str) -> str:
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.platform_profile(platform))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def sourcing_plan_json(topic: str, platforms_json: str = "[]") -> str:
+    """Multi-platform sourcing: query riset per platform (tanpa klaim hasil)."""
+    try:
+        from engine import creative_framework as cf
+        plats = json.loads(platforms_json or "[]")
+        return _json_out(cf.source_queries(topic, plats if isinstance(plats, list) else None))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def stop_request(scope: str = "default", reason: str = "user_stop") -> str:
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.request_stop(scope, reason))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def stop_status(scope: str = "default") -> str:
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.stop_status(scope))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def stop_clear(scope: str = "default") -> str:
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.clear_stop(scope))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def sensitive_check(text: str, workspace: str = "", project: str = "") -> str:
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.create_sensitive_confirmation(text, workspace, project))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def sensitive_resolve(token: str, approved: bool = False) -> str:
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.resolve_sensitive_confirmation(token, approved))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def auto_install_json(payload_json: str = "{}") -> str:
+    """Auto-Install Skill/MCP dengan verifikasi nyata setelah pemasangan."""
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.auto_install(json.loads(payload_json or "{}")))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def runtime_status(probe_network: bool = False) -> str:
+    """Status Runtime/Agen/CLI jujur (binari, login, koneksi)."""
+    try:
+        from engine import creative_framework as cf
+        return _json_out(cf.verify_runtime(probe_network=probe_network))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})

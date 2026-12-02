@@ -42,6 +42,8 @@ from engine.fetch import hunt_media
 from engine.assets import load_library, scan_assets_library
 from engine.reference_dna import load_reference_dna
 from engine.topic_history import get_variation_context, sync_statuses
+from engine import creative_framework as cf
+from engine import workspace_anchor as anchor_mod
 
 GLOBAL_SESSION_FILE = "operator_session.json"
 MAX_AGENT_STEPS = 12
@@ -611,8 +613,19 @@ def execute_autonomous_agent(
     """
     sess = session or load_session()
     active_ws = sess.get("active_workspace", "default")
+    active_project = str(sess.get("active_project") or "")
+    stop_scope = active_ws or "default"
+    if cf.is_stopped(stop_scope):
+        cf.clear_stop(stop_scope)
+        return {"status": "stopped", "mode": "agent", "active_workspace": active_ws,
+                "reply": "Proses dihentikan atas permintaan user.", "steps": [], "action_cards": [],
+                "logs": ["Stop diminta user."]}
     _emit_step(f"Memuat konteks proyek & skill ({active_ws})")
-    history = load_chat_history(active_ws)
+    # chat.json terisolasi per Project (bila Project aktif), bukan riwayat global
+    if active_project:
+        history = anchor_mod.load_chat_json(active_ws, active_project).get("messages", [])
+    else:
+        history = load_chat_history(active_ws)
 
     # 1. Kumpulkan seluruh tools aktif (Core Tools + Remote MCP Tools)
     all_tools: List[Dict[str, Any]] = list(CORE_TOOLS)
@@ -762,6 +775,12 @@ PERILAKU & ATURAN KERAS EKSEKUTOR (KONSTITUSI AGENTS.MD V3.6):
 
     # 5. Loop Agentik (Maksimal 12 Langkah)
     for step_num in range(1, MAX_AGENT_STEPS + 1):
+        if cf.is_stopped(stop_scope):
+            cf.clear_stop(stop_scope)
+            return {"status": "stopped", "mode": "agent", "active_workspace": active_ws,
+                    "reply": "Proses dihentikan atas permintaan user.",
+                    "steps": steps_recorded, "action_cards": action_cards,
+                    "logs": [f"Dihentikan pada langkah {step_num}."]}
         if step_num == 1:
             _emit_think("Membaca arah permintaan, kontrak DNA, dan riwayat topik sebelum menyusun langkah.")
         else:
@@ -858,12 +877,16 @@ PERILAKU & ATURAN KERAS EKSEKUTOR (KONSTITUSI AGENTS.MD V3.6):
             c = m.get("content")
             if c:
                 filtered_history.append({"role": m["role"], "content": str(c)})
-    save_chat_history(active_ws, filtered_history)
+    if active_project:
+        anchor_mod.save_chat_json(active_ws, active_project, filtered_history)
+    else:
+        save_chat_history(active_ws, filtered_history)
 
     return {
         "status": "ok",
         "mode": "agent",
         "active_workspace": active_ws,
+        "active_project": active_project,
         "reply": final_reply or "Instruksi telah diproses sepenuhnya.",
         "steps": steps_recorded,
         "action_cards": action_cards,
@@ -1045,12 +1068,27 @@ def execute_command(
     """
     session = load_session()
     text = (input_text or "").strip()
+    workspace = session.get("active_workspace", "default")
+    project = str(session.get("active_project") or "")
+
+    # STOP: pembatalan proses kapan pun (sebelum router dipanggil)
+    if text.lower() in ("/stop", "/batal", "/stop all"):
+        cf.request_stop(workspace or "default")
+        return {
+            "status": "ok",
+            "mode": "cli",
+            "active_workspace": workspace,
+            "reply": "Permintaan Stop dicatat. Proses berjalan akan berhenti pada langkah berikutnya.",
+            "steps": [],
+            "action_cards": [],
+            "stopped": True,
+            "logs": ["Stop diminta user."],
+        }
 
     if text.startswith("/"):
         return handle_slash_command(text, session, event_callback)
 
     from engine.llm_hub import run_agent_turn
-    workspace = session.get("active_workspace", "default")
     try:
         hub_res = run_agent_turn(
             user_prompt=text,
@@ -1061,15 +1099,17 @@ def execute_command(
             model=model,
             effort=effort,
             mode=mode,
+            project=project,
             event_callback=event_callback,
         )
         return {
-            "status": "ok",
+            "status": hub_res.get("status") or "ok",
             "mode": "agent",
             "active_workspace": workspace,
             "reply": hub_res.get("reply") or "Instruksi telah diproses sepenuhnya.",
             "steps": hub_res.get("steps") or [],
-            "action_cards": [],
+            "action_cards": hub_res.get("action_cards") or [],
+            "sensitive": hub_res.get("sensitive"),
             "meta": hub_res.get("meta") or {},
             "provider": hub_res.get("provider"),
             "model": hub_res.get("model"),

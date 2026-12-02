@@ -4178,6 +4178,221 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // ── V3.7 Referensi Jangkar, Project, Chat Isolasi, Galeri, Siap Upload ────
+  // Semua endpoint di bawah mendelegasikan ke engine/studio_cli.py (sumber
+  // kebenaran tunggal: engine/workspace_anchor.py). Tidak ada logika tulis
+  // langsung ke workspace.json dari JS.
+  const runAnchorCli = async (args, timeoutMs = 60000) => {
+    try {
+      const out = await runStudioPython(['engine/studio_cli.py', 'ws', ...args], timeoutMs);
+      if (out && typeof out === 'object') return out;
+      return { status: 'error', error: 'Output CLI tidak valid' };
+    } catch (e) {
+      return { status: 'error', error: e.message || 'Gagal menjalankan CLI' };
+    }
+  };
+  const wsParam = () => String(urlObj.searchParams.get('workspace') || '').trim();
+  const projParam = () => String(urlObj.searchParams.get('project') || '').trim();
+
+  if (req.method === 'GET' && pathname === '/api/workspace') {
+    if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'workspace-get', '--workspace', wsParam()]));
+  }
+
+  // CRUD Referensi Jangkar (opsional, terisolasi per Workspace)
+  if (req.method === 'GET' && pathname === '/api/workspace/anchor') {
+    if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'anchor-list', '--workspace', wsParam()]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspace/anchor') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    if (!ws) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    const args = ['--action', 'anchor-add', '--workspace', ws,
+      '--source-url', String(body.source_url || body.url || ''),
+      '--source-title', String(body.source_title || body.title || ''),
+      '--transcript', String(body.transcript || ''),
+      '--transcript-mode', String(body.transcript_mode || 'narasi'),
+      '--domain', String(body.domain || ''),
+      '--mechanics', String(body.mechanics || ''),
+      '--presentation-style', String(body.presentation_style || '')];
+    if (body.confirmed) args.push('--confirmed');
+    return sendJson(res, 200, await runAnchorCli(args));
+  }
+
+  const anchorMatch = pathname.match(/^\/api\/workspace\/anchor\/([^\/]+)$/);
+  if (anchorMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+    const anchorId = decodeURIComponent(anchorMatch[1]);
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const ws = String(body.workspace || wsParam() || '').trim();
+    if (!ws) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    if (req.method === 'DELETE') {
+      return sendJson(res, 200, await runAnchorCli(['--action', 'anchor-remove', '--workspace', ws, '--anchor-id', anchorId]));
+    }
+    const args = ['--action', 'anchor-edit', '--workspace', ws, '--anchor-id', anchorId];
+    for (const [key, flag] of [['transcript', '--transcript'], ['transcript_mode', '--transcript-mode'],
+      ['domain', '--domain'], ['mechanics', '--mechanics'], ['presentation_style', '--presentation-style']]) {
+      if (body[key] !== undefined && body[key] !== null) args.push(flag, String(body[key]));
+    }
+    if (body.confirmed) args.push('--confirmed');
+    return sendJson(res, 200, await runAnchorCli(args));
+  }
+
+  // Project per Workspace (anti-eps) + chat.json terisolasi
+  if (req.method === 'GET' && pathname === '/api/workspace/projects') {
+    if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'project-list', '--workspace', wsParam()]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspace/projects') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const project = String(body.project || body.name || '').trim();
+    if (!ws || !project) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'project-create', '--workspace', ws, '--project', project]));
+  }
+
+  if (req.method === 'GET' && pathname === '/api/workspace/chat') {
+    if (!wsParam() || !projParam()) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'chat-load', '--workspace', wsParam(), '--project', projParam()]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspace/chat') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const project = String(body.project || projParam() || '').trim();
+    if (!ws || !project) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'chat-append', '--workspace', ws,
+      '--project', project, '--role', String(body.role || 'user'), '--content', String(body.content || '')]));
+  }
+
+  // Sesi Beranda (tanpa Workspace) terisolasi
+  if (req.method === 'GET' && pathname === '/api/home/chat') {
+    return sendJson(res, 200, await runAnchorCli(['--action', 'home-chat-load']));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/home/chat') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    return sendJson(res, 200, await runAnchorCli(['--action', 'home-chat-append',
+      '--role', String(body.role || 'user'), '--content', String(body.content || '')]));
+  }
+
+  // Kartu Usulan Workspace: simpan draf → konfirmasi (satu-satunya jalur tulis)
+  if (req.method === 'POST' && pathname === '/api/workspace/proposal') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    if (!ws) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'proposal-save', '--workspace', ws,
+      '--proposal-json', JSON.stringify(body.proposal || body)]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspace/proposal/confirm') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const ws = String(body.workspace || wsParam() || '').trim();
+    if (!ws) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'proposal-confirm', '--workspace', ws]));
+  }
+
+  // Galeri per Workspace (Hasil Jadi vs Bahan Mentah, bebas sampah)
+  if (req.method === 'GET' && pathname === '/api/workspace/gallery') {
+    if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'gallery', '--workspace', wsParam(),
+      '--kind', String(urlObj.searchParams.get('kind') || 'all'),
+      '--project', projParam(), '--ratio', String(urlObj.searchParams.get('ratio') || '')]));
+  }
+
+  // Output Siap Upload (Judul / Deskripsi / Tag)
+  if (req.method === 'GET' && pathname === '/api/workspace/publish-kit') {
+    if (!wsParam() || !projParam()) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'publish-kit-get', '--workspace', wsParam(), '--project', projParam()]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspace/publish-kit') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const project = String(body.project || projParam() || '').trim();
+    if (!ws || !project) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'publish-kit-save', '--workspace', ws, '--project', project,
+      '--title', String(body.title || ''), '--description', String(body.description || ''), '--tags', String(body.tags || '')]));
+  }
+
+  // Jembatan Beranda → Project baru di target Workspace
+  if (req.method === 'POST' && pathname === '/api/workspace/bridge') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const content = String(body.content || body.prompt || '').trim();
+    if (!ws || !content) return sendJson(res, 400, { status: 'error', error: 'workspace & content wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'bridge', '--workspace', ws, '--content', content,
+      '--role', String(body.role || 'user')]));
+  }
+
+  // Kontrol STOP (pembatalan proses) — flag dibaca operator/agent di tiap langkah
+  if (req.method === 'POST' && pathname === '/api/run/stop') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const scope = String(body.scope || body.workspace || wsParam() || 'default').trim() || 'default';
+    const flag = await runAnchorCli(['--action', 'stop', '--workspace', scope]);
+    if (activeChatProc) {
+      try {
+        const p = activeChatProc;
+        p.kill('SIGTERM');
+        const timer = setTimeout(() => { try { if (!p.killed) p.kill('SIGKILL'); } catch (_) {} }, 1000);
+        p.once('exit', () => clearTimeout(timer));
+      } catch (_) {}
+      activeChatProc = null;
+    }
+    return sendJson(res, 200, { status: 'ok', stopped: true, scope, flag });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/run/stop') {
+    const scope = String(urlObj.searchParams.get('scope') || urlObj.searchParams.get('workspace') || 'default').trim() || 'default';
+    return sendJson(res, 200, await runAnchorCli(['--action', 'stop-status', '--workspace', scope]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/run/resume') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const scope = String(body.scope || body.workspace || wsParam() || 'default').trim() || 'default';
+    return sendJson(res, 200, await runAnchorCli(['--action', 'resume', '--workspace', scope]));
+  }
+
+  // Konfirmasi konten sensitif: cek → setujui/tolak (setuju = eksekusi penuh)
+  if (req.method === 'POST' && pathname === '/api/sensitive/confirm') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    if (body.token) {
+      const args = ['--action', 'sensitive-resolve', '--token', String(body.token)];
+      if (body.approved) args.push('--approve');
+      return sendJson(res, 200, await runAnchorCli(args));
+    }
+    const args = ['--action', 'sensitive-check', '--text', String(body.text || ''),
+      '--workspace', String(body.workspace || ''), '--project', String(body.project || '')];
+    return sendJson(res, 200, await runAnchorCli(args));
+  }
+
+  // Jalur pembeda klise vs kreatif + retensi + karakter platform
+  if (req.method === 'GET' && pathname === '/api/creative/brief') {
+    return sendJson(res, 200, await runAnchorCli(['--action', 'creative-brief',
+      '--text', String(urlObj.searchParams.get('topic') || ''),
+      '--format-scale', String(urlObj.searchParams.get('format_scale') || urlObj.searchParams.get('formatScale') || 'short'),
+      '--platform', String(urlObj.searchParams.get('platform') || '')]));
+  }
+
+  // Status Runtime/Agen/CLI jujur (binari, login, koneksi)
+  if (req.method === 'GET' && pathname === '/api/runtime/verify') {
+    return sendJson(res, 200, await runAnchorCli(['--action', 'runtime']));
+  }
+
   return sendJson(res, 404, { status: 'error', error: 'Endpoint tidak ditemukan' });
 });
 

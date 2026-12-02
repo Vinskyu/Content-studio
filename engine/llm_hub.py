@@ -42,6 +42,72 @@ from engine import context_manager as cm
 from engine import provider_config as pc
 from engine import task_router as tr
 from engine import usage_tracker as ut
+from engine import creative_framework as cf_hub
+
+
+PLATFORM_HINTS = (
+    ("shorts", "youtube_shorts"), ("tiktok", "tiktok"), ("reels", "instagram_reels"),
+    ("instagram", "instagram_reels"), ("facebook", "facebook_reels"),
+    ("video panjang", "youtube_long"), ("long-form", "youtube_long"),
+)
+
+
+def _anchor_module():
+    """Import lazy engine.workspace_anchor (Referensi Jangkar + isolasi chat)."""
+    from engine import workspace_anchor
+    return workspace_anchor
+
+
+def _detect_platform(text: str) -> str:
+    low = (text or "").lower()
+    for hint, platform in PLATFORM_HINTS:
+        if hint in low:
+            return platform
+    return ""
+
+
+def _creative_system_block(user_prompt: str, workspace: str, project: str = "") -> str:
+    """Blok sistem: Referensi Jangkar + Aturan Workspace + pembeda klise + retensi."""
+    lines: List[str] = []
+    anchor = _anchor_module()
+    try:
+        summary = anchor.anchor_summary_for_project(workspace) if workspace else {}
+        if summary.get("rules"):
+            lines.append("ATURAN WORKSPACE (WAJIB): " + str(summary["rules"])[:1200])
+        if summary.get("anchors"):
+            lines.append("REFERENSI JANGKAR WORKSPACE (opsional, sudah dikonfirmasi):")
+            for a in summary["anchors"][:3]:
+                lines.append(
+                    f"- {a.get('source_title') or a.get('source_url')} | domain={a.get('domain') or '-'} | "
+                    f"mekanik={a.get('mechanics') or '-'} | presentasi={a.get('presentation_style') or '-'}"
+                )
+        else:
+            lines.append("REFERENSI JANGKAR: belum ada (opsional, jangan mengarang).")
+    except Exception as exc:
+        lines.append(f"[REFERENSI JANGKAR TIDAK TERBACA: {exc}]")
+
+    platform = _detect_platform(user_prompt)
+    scale = "long" if "video panjang" in (user_prompt or "").lower() else "short"
+    try:
+        brief = cf_hub.creative_brief(user_prompt[:160], scale, platform)
+        lines.append(brief["brief"])
+    except Exception:
+        pass
+
+    try:
+        alignment = anchor.pre_execution_alignment_check(
+            user_prompt, workspace, project,
+            expected_domain=anchor.expected_domain_for(workspace) if workspace else "",
+            expected_presentation=anchor.expected_presentation_for(workspace) if workspace else "",
+        )
+        if not alignment.get("ok"):
+            lines.append("PELANGGARAN ALIGNMENT (WAJIB DIPERBAIKI SEBELUM AKSI):")
+            for v in alignment.get("violations") or []:
+                lines.append(f"- {v}")
+    except Exception:
+        pass
+
+    return "\n" + "\n".join(lines) + "\n"
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic")
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".webm", ".avi")
@@ -636,46 +702,38 @@ def _sync_working_memory(workspace: str, session_id: Optional[str]) -> None:
 def _resolve_route(provider: str, model: Optional[str], effort: str,
                    user_prompt: str, attachments: Optional[List[str]],
                    workspace: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    provider = (provider or "auto").lower()
-    usage_summary = ut.summary()
-    if provider == "auto":
-        profile = tr.classify_task(user_prompt, attachments,
-                                   {"active_project": workspace, "aspect_ratio": cfg.get("active_model")})
-        route = tr.select_best_route(profile, pc.catalog(cfg), usage_summary)
-        if route.get("provider"):
-            _emit_think(
-                f"Mode Auto mendeteksi tugas {route.get('label')} -> memilih "
-                f"{route.get('provider')}/{route.get('model')} (terbaik & kuota aman)."
-            )
-            return route
-        # Tidak ada provider terkonfigurasi: tetap coba provider aktif manual.
-        provider = cfg.get("active_provider") or "groq"
-        model = None
-
-    configured = pc.is_configured(provider, cfg)
-    chosen_model = model or (
-        cfg.get("active_model") if cfg.get("active_provider") == provider and cfg.get("active_model") != "smart-auto"
-        else None
-    )
-    model_info = pc.get_model(provider, chosen_model, cfg)
-    if not model_info:
-        raise HubError(0, f"Model untuk {provider} tidak tersedia", provider)
+    """Rute nyata via engine.task_router.resolve_route (Manual 100% dipatuhi)."""
+    requested = (provider or "auto").lower()
     profile = tr.classify_task(user_prompt, attachments, {"active_project": workspace})
-    return {
-        "provider": provider,
-        "model": model_info.get("id"),
-        "kind": (pc.PROVIDER_META.get(provider) or {}).get("kind", "direct"),
-        "configured": configured,
-        "task_type": profile["task_type"],
-        "label": profile["label"],
-        "profile": profile,
-        "fallback_chain": [],
-    }
+    catalog = pc.catalog(cfg)
+    if requested != "auto":
+        manual_cfg = dict(cfg)
+        manual_cfg["active_provider"] = requested
+        if model:
+            manual_cfg["active_model"] = model
+        route = tr.resolve_route(manual_cfg, profile, catalog, ut.summary())
+    else:
+        route = tr.resolve_route(cfg, profile, catalog, ut.summary())
+    if route.get("status") != "ok" or not route.get("provider"):
+        raise HubError(0, route.get("message") or "Tidak ada rute model yang tersedia", requested)
+    route["profile"] = profile
+    route["configured"] = pc.is_configured(route.get("provider") or "", cfg)
+    route["label"] = route.get("label") or profile.get("label")
+    route["label_honest"] = tr.honest_model_label(
+        route.get("provider"), route.get("model"),
+        "auto" if requested == "auto" else requested, model or "",
+    )
+    _emit_think(
+        f"Mode {(route.get('mode') or 'auto').upper()} tugas {profile.get('task_type')} -> "
+        f"{route.get('provider')}/{route.get('model')} ({route.get('selection_reason') or 'dipatuhi sesuai mode'})"
+    )
+    return route
 
 
 def _fallback_chain_for(route: Dict[str, Any], cfg: Dict[str, Any],
                         profile: Dict[str, Any]) -> List[Dict[str, Any]]:
-    if not cfg.get("auto_fallback", True):
+    # Mode Manual: TIDAK PERNAH ditimpa fallback provider lain.
+    if route.get("mode") == "manual" or not cfg.get("auto_fallback", True):
         return []
     catalog = pc.catalog(cfg)
     selected = tr.select_best_route(profile, catalog, ut.summary())
@@ -702,6 +760,7 @@ def run_agent_turn(
     model: Optional[str] = None,
     effort: Optional[str] = None,
     mode: str = "director",
+    project: str = "",
     on_delta: Optional[Callable[[str], None]] = None,
     event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
@@ -710,7 +769,33 @@ def run_agent_turn(
     effort = (effort or cfg.get("reasoning_effort") or "medium").lower()
     attachments = [a for a in (attachments or []) if a]
     started = time.time()
+
+    # --- STOP: pembatalan bersih sebelum proses dimulai ---------------------
+    stop_scope = (workspace or "default").strip() or "default"
+    if cf_hub.is_stopped(stop_scope):
+        cf_hub.clear_stop(stop_scope)
+        return {
+            "status": "stopped", "reply": "Proses dihentikan atas permintaan user.",
+            "steps": [], "provider": None, "model": None,
+            "meta": {"stopped": True, "scope": stop_scope},
+        }
+
+    # --- Konfirmasi konten sensitif (kartu → eksekusi penuh bila disetujui) --
+    sensitive = cf_hub.create_sensitive_confirmation(user_prompt, workspace, project)
+    if sensitive.get("requires_confirmation"):
+        return {
+            "status": "needs_confirmation",
+            "reply": "Konten sensitif terdeteksi. Setujui kartu konfirmasi untuk eksekusi penuh.",
+            "steps": [],
+            "provider": None,
+            "model": None,
+            "sensitive": sensitive,
+            "action_cards": [sensitive.get("card")],
+            "meta": {"requires_confirmation": True, "token": sensitive.get("token")},
+        }
+
     _sync_working_memory(workspace, session_id)
+    extra_system = _creative_system_block(user_prompt, workspace, project)
 
     route = _resolve_route(provider, model, effort, user_prompt, attachments, workspace, cfg)
     if not route.get("configured", True) and not cfg.get("auto_fallback", True):
@@ -740,8 +825,14 @@ def run_agent_turn(
             _emit_think(f"Kuota {pid} habis, mengalihkan otomatis ke {next_pid}")
             continue
         try:
+            if cf_hub.is_stopped(stop_scope):
+                cf_hub.clear_stop(stop_scope)
+                return {"status": "stopped", "reply": "Proses dihentikan atas permintaan user.",
+                        "steps": [], "provider": used.get("provider"), "model": used.get("model"),
+                        "meta": {"stopped": True, "scope": stop_scope}}
             handoff = cm.build_handoff_payload(
-                session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
+                session_id, pid, mid, workspace,
+                extra_system=_base_system_prompt(mode) + extra_system
             )
             if pid in pc.CLI_PROVIDERS:
                 result = run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt, effort)
@@ -796,7 +887,24 @@ def run_agent_turn(
         "tokens": tokens,
         "latencyMs": int((time.time() - started) * 1000),
         "switchedFrom": switched_from,
+        "modelLabel": tr.honest_model_label(used_provider, used_model,
+                                             "auto" if (provider or "auto").lower() == "auto" else provider,
+                                             model or "", switched_from).get("label"),
+        "labelHonest": tr.honest_model_label(used_provider, used_model,
+                                              "auto" if (provider or "auto").lower() == "auto" else provider,
+                                              model or "", switched_from),
     }
+    _emit_meta(meta)
+
+    # --- chat.json TERISOLASI per Project (bila project aktif) ----------------
+    if project:
+        try:
+            cf_chat = _anchor_module()
+            cf_chat.append_chat_message(workspace, project, "user", user_prompt)
+            cf_chat.append_chat_message(workspace, project, "assistant", reply,
+                                        meta={"model": used_model, "provider": used_provider})
+        except Exception:
+            pass
     _emit_meta(meta)
     if event_callback:
         try:

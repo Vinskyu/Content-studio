@@ -2,7 +2,15 @@ name: Build Android APK (ARM64)
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, rebuild-v37 ]
+    paths-ignore:
+      - 'workspaces/**'
+      - 'library/media/**'
+      - 'library/sessions/**'
+      - 'library/topic_history.json'
+      - 'config/providers.json'
+  pull_request:
+    branches: [ rebuild-v37 ]
   workflow_dispatch:
 
 jobs:
@@ -175,6 +183,15 @@ jobs:
           fi
 
           echo "[SUCCESS] FFmpeg dan FFprobe ARM64 statis berhasil disiapkan dan divalidasi (>1MB)."
+
+      - name: Unit Test Backend Python
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Verify studio-bridge.js Syntax
+        run: node --check android/app/src/main/assets/studio-bridge.js
+
+      - name: Sync studio-core ke assets APK (engine + AGENTS.md, tanpa data user)
+        run: sh scripts/sync-studio-core.sh
 
       - name: Build Android Debug APK
         working-directory: android

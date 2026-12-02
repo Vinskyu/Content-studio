@@ -152,6 +152,14 @@ def cmd_project_list() -> List[Dict[str, Any]]:
 
 def cmd_project_create(name: str, ratio: str = "9:16", channel: Optional[str] = None) -> Dict[str, Any]:
     clean_name = os.path.basename(name.strip())
+    # Penamaan bebas: tolak pola 'eps' otomatis (kecuali Aturan Workspace mengizinkan).
+    try:
+        from engine.workspace_anchor import validate_project_name
+        check = validate_project_name(clean_name)
+        if not check.get("ok"):
+            return {"status": "error", "project": clean_name, "message": check.get("message")}
+    except Exception:
+        pass
     emit_step(f"Membuat proyek baru '{clean_name}' (rasio {ratio})...")
     res = call_bridge("POST", "/workspaces", {"name": clean_name})
     ws_dir = get_workspace_dir(clean_name)
@@ -868,6 +876,89 @@ def cmd_topic_history(
 
 # ─── MAIN CLI PARSER ──────────────────────────────────────────────────────────
 
+def cmd_ws(args) -> str:
+    """Dispatcher Referensi Jangkar / Project / chat isolasi / galeri / proposal / stop."""
+    from engine import bridge
+    ws = getattr(args, "workspace", "") or ""
+    project = getattr(args, "project", "") or ""
+    action = args.action
+    result = "{}"
+    if action == "workspace-get":
+        result = bridge.workspace_rules_get(ws)
+    elif action == "anchor-list":
+        result = bridge.anchor_list(ws)
+    elif action == "anchor-add":
+        payload = {
+            "source_url": args.source_url,
+            "source_title": args.source_title,
+            "transcript": args.transcript or "",
+            "transcript_mode": args.transcript_mode or "narasi",
+            "domain": args.domain or "",
+            "mechanics": args.mechanics or "",
+            "presentation_style": args.presentation_style or "",
+            "confirmed": bool(args.confirmed),
+        }
+        result = bridge.anchor_add(ws, json.dumps(payload, ensure_ascii=False))
+        emit_ui_sync("workspace", ws or "list")
+    elif action == "anchor-edit":
+        patch = {k: v for k, v in {
+            "transcript": args.transcript,
+            "transcript_mode": args.transcript_mode,
+            "domain": args.domain,
+            "mechanics": args.mechanics,
+            "presentation_style": args.presentation_style,
+        }.items() if v is not None}
+        if args.confirmed:
+            patch["confirmed"] = True
+        result = bridge.anchor_edit(ws, args.anchor_id, json.dumps(patch, ensure_ascii=False))
+        emit_ui_sync("workspace", ws or "list")
+    elif action == "anchor-remove":
+        result = bridge.anchor_remove(ws, args.anchor_id)
+        emit_ui_sync("workspace", ws or "list")
+    elif action == "project-create":
+        result = bridge.project_create(ws, project)
+        emit_ui_sync("project", project or "list")
+    elif action == "project-list":
+        result = bridge.project_list(ws)
+    elif action == "chat-load":
+        result = bridge.project_chat_load(ws, project)
+    elif action == "chat-append":
+        result = bridge.project_chat_append(ws, project, args.role or "user", args.content)
+    elif action == "home-chat-load":
+        result = bridge.home_chat_load()
+    elif action == "home-chat-append":
+        result = bridge.home_chat_append(args.role or "user", args.content)
+    elif action == "proposal-save":
+        result = bridge.proposal_save(ws, args.proposal_json or "{}")
+    elif action == "proposal-confirm":
+        result = bridge.proposal_confirm(ws)
+        emit_ui_sync("workspace", ws or "list")
+    elif action == "gallery":
+        result = bridge.gallery_list(ws, args.kind or "all", project, args.ratio or "")
+    elif action == "publish-kit-save":
+        result = bridge.publish_kit_save(ws, project, args.title, args.description, args.tags)
+    elif action == "publish-kit-get":
+        result = bridge.publish_kit_load(ws, project)
+    elif action == "bridge":
+        result = bridge.bridge_to_workspace(ws, args.content, args.role or "user")
+        emit_ui_sync("workspace", ws or "list")
+    elif action == "stop":
+        result = bridge.stop_request(ws or "default")
+    elif action == "stop-status":
+        result = bridge.stop_status(ws or "default")
+    elif action == "resume":
+        result = bridge.stop_clear(ws or "default")
+    elif action == "sensitive-check":
+        result = bridge.sensitive_check(args.text or args.content, ws, project)
+    elif action == "sensitive-resolve":
+        result = bridge.sensitive_resolve(args.token, bool(args.approve))
+    elif action == "creative-brief":
+        result = bridge.creative_brief_json(args.text or args.content, args.format_scale or "short", args.platform or "")
+    elif action == "runtime":
+        result = bridge.runtime_status(False)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description="ContentStudio Master CLI (studio_cli.py)")
     subparsers = parser.add_subparsers(dest="subcommand", help="Kategori perintah")
@@ -1049,6 +1140,40 @@ def main():
     p_mrem.add_argument("--project", default=None)
     p_mrem.add_argument("--id", required=True)
 
+    # ── WORKSPACE ANCHOR, PROJECT, CHAT, PROPOSAL, GALERI, STOP (V3.7) ──
+    p_ws = subparsers.add_parser("ws", help="Referensi Jangkar, Project, chat terisolasi, galeri, stop")
+    p_ws.add_argument("--action", required=True, choices=[
+        "workspace-get", "anchor-list", "anchor-add", "anchor-edit", "anchor-remove",
+        "project-create", "project-list", "chat-load", "chat-append", "home-chat-load",
+        "home-chat-append", "proposal-save", "proposal-confirm", "gallery",
+        "publish-kit-save", "publish-kit-get", "bridge", "stop", "stop-status",
+        "resume", "sensitive-check", "sensitive-resolve", "creative-brief", "runtime",
+    ])
+    p_ws.add_argument("--workspace", default="")
+    p_ws.add_argument("--project", default="")
+    p_ws.add_argument("--anchor-id", default="")
+    p_ws.add_argument("--source-url", default="")
+    p_ws.add_argument("--source-title", default="")
+    p_ws.add_argument("--transcript", default=None)
+    p_ws.add_argument("--transcript-mode", default=None)
+    p_ws.add_argument("--domain", default=None)
+    p_ws.add_argument("--mechanics", default=None)
+    p_ws.add_argument("--presentation-style", default=None)
+    p_ws.add_argument("--content", default="")
+    p_ws.add_argument("--role", default="user")
+    p_ws.add_argument("--proposal-json", default="{}")
+    p_ws.add_argument("--kind", default="all")
+    p_ws.add_argument("--ratio", default="")
+    p_ws.add_argument("--title", default="")
+    p_ws.add_argument("--description", default="")
+    p_ws.add_argument("--tags", default="")
+    p_ws.add_argument("--text", default="")
+    p_ws.add_argument("--token", default="")
+    p_ws.add_argument("--approve", action="store_true")
+    p_ws.add_argument("--platform", default="")
+    p_ws.add_argument("--format-scale", default="short")
+    p_ws.add_argument("--confirmed", action="store_true")
+
     args = parser.parse_args()
 
     if args.subcommand == "project":
@@ -1152,6 +1277,9 @@ def main():
             getattr(args, "payoff_type", ""),
             getattr(args, "status", None),
         ), indent=2, ensure_ascii=False))
+
+    elif args.subcommand == "ws":
+        print(cmd_ws(args))
 
     elif args.subcommand == "memory":
         if args.action == "list":
