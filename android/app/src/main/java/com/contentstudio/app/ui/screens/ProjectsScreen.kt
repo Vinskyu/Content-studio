@@ -347,7 +347,7 @@ fun ProjectsScreen(
                 ) {
                     items(projects, key = { it.name }) { project ->
                         HomeProjectFlatRow(project = project) {
-                            onOpenProject(project.name, project.activeBranch, project.branchCount)
+                            onOpenProject(project.name, project.name, project.branchCount)
                         }
                         StudioRowDivider()
                     }
@@ -462,7 +462,7 @@ private fun HomeProjectFlatRow(
             )
             val sub = buildString {
                 if (project.niche.isNotBlank()) append(project.niche).append(" · ")
-                append("${project.stageDone}/${project.stageTotal} tahap")
+                append(project.progressLabel)
             }
             Text(
                 text = sub,

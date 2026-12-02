@@ -601,7 +601,7 @@ object ChatController {
                         if (firstTokenAtMs == 0L) {
                             val waitSec = (now - streamStartedAt) / 1000L
                             if (waitSec >= 5L && _slowActionState.value == null) {
-                                val hasAlt = StudioRepository.modelsState.value.configured.count { it.value } > 1
+                                val hasAlt = StudioProjectsRepository.agents.value.count { it.ready } > 1
                                 _slowActionState.value = SlowActionState(
                                     message = if (hasAlt) "Agak lambat (5d)..." else "Masih menunggu ${activeModel.ifBlank { activeProvider }} (5d)...",
                                     canSwitchModel = hasAlt,

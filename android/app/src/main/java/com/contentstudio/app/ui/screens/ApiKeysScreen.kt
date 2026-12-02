@@ -168,7 +168,11 @@ fun ApiKeysScreen(onBack: () -> Unit) {
                         message = null
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                LinuxRuntimeManager.saveProviderKey(provider.id, key.trim(), "", "")
+                                val payload = org.json.JSONObject().put(
+                                    "keys",
+                                    org.json.JSONObject().put(provider.id, key.trim()),
+                                )
+                                LinuxRuntimeManager.saveHubSettings(payload).optString("status") == "ok"
                             }
                             busy = false
                             if (ok) {

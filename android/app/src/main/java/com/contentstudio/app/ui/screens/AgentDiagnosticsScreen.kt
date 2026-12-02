@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.contentstudio.app.runtime.AgentDiagnostics
 import com.contentstudio.app.runtime.BootstrapInstaller
 import com.contentstudio.app.runtime.LinuxRuntimeManager
-import com.contentstudio.app.runtime.ProviderDiagRow
+import com.contentstudio.app.runtime.AgentDiagnostic
 import com.contentstudio.app.runtime.StudioProjectsRepository
 import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.theme.StudioDesignSystem
@@ -50,14 +50,14 @@ import java.io.File
 private val DS = StudioDesignSystem
 
 private val DEFAULT_PROVIDER_ROWS = listOf(
-    ProviderDiagRow(id = "groq", name = "Groq", ready = false, configured = false, status = "Belum ada kunci", models = 0),
-    ProviderDiagRow(id = "gemini", name = "Gemini API", ready = false, configured = false, status = "Belum ada kunci", models = 0),
-    ProviderDiagRow(id = "openrouter", name = "OpenRouter", ready = false, configured = false, status = "Belum ada kunci", models = 0),
-    ProviderDiagRow(id = "cloudflare", name = "Cloudflare Workers AI", ready = false, configured = false, status = "Belum ada kunci", models = 0),
-    ProviderDiagRow(id = "kilo", name = "Kilo Gateway", ready = false, configured = true, status = "Gratis tanpa kunci", models = 0),
-    ProviderDiagRow(id = "nvidia", name = "NVIDIA NIM", ready = false, configured = false, status = "Opsional", models = 0),
-    ProviderDiagRow(id = "cohere", name = "Cohere", ready = false, configured = false, status = "Opsional", models = 0),
-    ProviderDiagRow(id = "antigravity", name = "Antigravity CLI", ready = false, configured = false, status = "Belum Terpasang", models = 0),
+    AgentDiagnostic(id = "groq", name = "Groq", ready = false, configured = false, status = "Belum ada kunci", models = 0),
+    AgentDiagnostic(id = "gemini", name = "Gemini API", ready = false, configured = false, status = "Belum ada kunci", models = 0),
+    AgentDiagnostic(id = "openrouter", name = "OpenRouter", ready = false, configured = false, status = "Belum ada kunci", models = 0),
+    AgentDiagnostic(id = "cloudflare", name = "Cloudflare Workers AI", ready = false, configured = false, status = "Belum ada kunci", models = 0),
+    AgentDiagnostic(id = "kilo", name = "Kilo Gateway", ready = false, configured = true, status = "Gratis tanpa kunci", models = 0),
+    AgentDiagnostic(id = "nvidia", name = "NVIDIA NIM", ready = false, configured = false, status = "Opsional", models = 0),
+    AgentDiagnostic(id = "cohere", name = "Cohere", ready = false, configured = false, status = "Opsional", models = 0),
+    AgentDiagnostic(id = "antigravity", name = "Antigravity CLI", ready = false, configured = false, status = "Belum Terpasang", models = 0),
 )
 
 /**
@@ -290,7 +290,7 @@ private fun SectionHeader(title: String) {
 
 @Composable
 private fun ProviderDiagItem(
-    row: ProviderDiagRow,
+    row: AgentDiagnostic,
     onRealTest: () -> Unit,
 ) {
     Row(
@@ -322,7 +322,7 @@ private fun ProviderDiagItem(
 
 @Composable
 private fun AntigravityOptionalRow(
-    row: ProviderDiagRow,
+    row: AgentDiagnostic,
     busy: Boolean,
     onInstall: () -> Unit,
     onLogin: () -> Unit,

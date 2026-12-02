@@ -209,7 +209,7 @@ fun SetupScreen(
                     items(logs) { line ->
                         Text(
                             text = line,
-                            style = DS.TypeCode,
+                            style = DS.TypeMeta,
                             color = DS.TextSecondary,
                         )
                     }
