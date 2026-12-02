@@ -38,6 +38,7 @@ sealed interface StudioNavState {
         val branch: String,
         val initialPrompt: String = "",
         val format: String = "",
+        val projectId: String = "",
     ) : StudioNavState
     data class Script(val name: String) : StudioNavState
     data class Scenes(val name: String) : StudioNavState
@@ -142,6 +143,16 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             open(StudioNavState.ChatRoom(targetName, workspace, prompt, format))
                         },
                         onOpenApiKeys = { open(StudioNavState.ApiKeys) },
+                        onOpenWorkspaceProject = { workspace, projectId, title ->
+                            LinuxRuntimeManager.setActiveWorkspace(workspace)
+                            open(
+                                StudioNavState.ChatRoom(
+                                    project = title,
+                                    branch = workspace,
+                                    projectId = projectId,
+                                ),
+                            )
+                        },
                     )
 
                     StudioRootTab.GALLERY -> GalleryScreen(
@@ -149,6 +160,9 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                         onOpenSettings = { openTab(StudioRootTab.SETTINGS) },
                         onOpenProject = { project, branch ->
                             open(StudioNavState.Folder(project, branch))
+                        },
+                        onOpenFile = { workspace, path, fullPath, isVideo ->
+                            open(StudioNavState.Preview(workspace, path, fullPath, isVideo))
                         },
                     )
 
@@ -182,6 +196,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 is StudioNavState.ChatRoom -> ProjectChatScreen(
                     project = state.project,
                     branch = state.branch,
+                    projectId = state.projectId,
                     initialPrompt = state.initialPrompt,
                     onBack = { stack.removeAt(stack.lastIndex) },
                     onOpenStage = { stage -> openStage(stage, state.branch) },

@@ -88,8 +88,13 @@ fun AgentPickerSheet(
         thinking = level
         selectedAgent = agent
         selectedModel = model
-        if (!freeMode) {
-            ChatController.setHubSelection(agent, model, ChatController.hubEffort.value)
+        // Selalu sinkronkan state aktif + simpan global agar tidak kembali ke
+        // Auto setelah layar ditutup atau aplikasi dimulai ulang.
+        if (freeMode) {
+            ChatController.setHubSelection("auto", "smart-auto", ChatController.hubEffort.value)
+            onSelectionChanged("auto", "")
+        } else {
+            ChatController.setHubSelection(agent, model.ifBlank { "smart-auto" }, ChatController.hubEffort.value)
             onSelectionChanged(agent, model)
         }
         if (project.isNotBlank()) {

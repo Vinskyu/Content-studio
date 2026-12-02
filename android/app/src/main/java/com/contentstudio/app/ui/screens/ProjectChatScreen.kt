@@ -71,6 +71,7 @@ private val DS = StudioDesignSystem
 fun ProjectChatScreen(
     project: String,
     branch: String,
+    projectId: String = "",
     initialPrompt: String = "",
     onBack: () -> Unit,
     onOpenStage: (StudioStage) -> Unit,
@@ -107,14 +108,20 @@ fun ProjectChatScreen(
     LaunchedEffect(branch, project) {
         LinuxRuntimeManager.setActiveWorkspace(branch)
         projectData = withContext(Dispatchers.IO) { loadStudioProject(branch) }
+        // Pilihan model eksplisit milik project menang; selain itu pertahankan
+        // pilihan global (jangan reset ke Auto saat layar dibuka ulang).
         val (agent, model) = withContext(Dispatchers.IO) {
             StudioProjectsRepository.loadAgentSelection(project)
         }
-        ChatController.setHubSelection(
-            agent,
-            model.ifBlank { "smart-auto" },
-            ChatController.hubEffort.value,
-        )
+        if (agent.isNotBlank() && agent != "auto") {
+            ChatController.setHubSelection(
+                agent,
+                model.ifBlank { "smart-auto" },
+                ChatController.hubEffort.value,
+                persist = false,
+            )
+        }
+        ChatController.ensureInitialized()
         ChatController.refreshSessions()
         withContext(Dispatchers.IO) { StudioProjectsRepository.refreshAgents() }
     }
@@ -156,7 +163,7 @@ fun ProjectChatScreen(
             }
             "$text\n\nReferensi:\n" + summaries.joinToString("\n") { "- $it" }
         }
-        if (ChatController.sendMessage(prompt, branch)) {
+        if (ChatController.sendMessage(prompt, branch, projectId = projectId)) {
             if (links.isNotEmpty()) {
                 scope.launch {
                     val jobId = withContext(Dispatchers.IO) {
@@ -269,15 +276,22 @@ fun ProjectChatScreen(
                             message.hubMeta?.let { meta ->
                                 if (meta.model.isNotBlank() || meta.provider.isNotBlank()) {
                                     val latText = if (meta.latencyMs > 0) "${meta.latencyMs}ms" else "${message.processDurationMs}ms"
-                                    val provLabel = meta.provider.ifBlank { "auto" }
-                                    val modelLabel = meta.model.ifBlank { "default" }
+                                    val provLabel = meta.actualProvider.ifBlank { meta.provider }.ifBlank { "auto" }
+                                    val modelLabel = meta.actualModel.ifBlank { meta.model }.ifBlank { "default" }
+                                    val modeLabel = if (meta.mode == "manual") "Manual" else "Auto"
+                                    val metaLine = buildString {
+                                        append(modeLabel)
+                                        if (meta.routingReason.isNotBlank()) append(" · ").append(meta.routingReason)
+                                        append(" · ").append(provLabel).append(" · ").append(modelLabel)
+                                        append(" · ").append(latText)
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(DS.Space10),
                                     ) {
                                         Text(
-                                            text = "$provLabel · $modelLabel · $latText",
+                                            text = metaLine,
                                             style = DS.TypeMeta,
                                             color = DS.TextMuted,
                                             modifier = Modifier.weight(1f),

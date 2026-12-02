@@ -90,7 +90,14 @@ def _workspaces_dir() -> str:
 
 
 def session_state_path(session_id: Optional[str] = None, project: Optional[str] = None) -> str:
-    """Path state: proyek menang bila ada, selain itu library/sessions/<id>.json."""
+    """Path state: proyek menang bila ada, selain itu library/sessions/<id>.json.
+
+    Kunci `workspace::project` (layout baru) disimpan di folder proyek nyata,
+    sehingga riwayat chat satu project tidak tercampur project lain.
+    """
+    if project and "::" in project:
+        ws_name, pid = project.split("::", 1)
+        return os.path.join(project_dir(ws_name, pid), "session_state.json")
     if project and project.strip():
         return os.path.join(_workspaces_dir(), _safe_name(project), "session_state.json")
     sid = _safe_name(session_id or "global")
@@ -422,6 +429,93 @@ def _format_visual_memory(items: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _safe_read_json(file_path: str) -> Dict[str, Any]:
+    try:
+        with open(file_path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def workspace_dir(workspace: str) -> str:
+    return os.path.join(_workspaces_dir(), _safe_name(workspace))
+
+
+def project_dir(workspace: str, project: str = "") -> str:
+    """Folder proyek nyata: layout baru projects/<id>, atau workspace lama (flat)."""
+    ws_dir = workspace_dir(workspace)
+    if project and project.strip():
+        nested = os.path.join(ws_dir, "projects", _safe_name(project))
+        if os.path.isdir(nested):
+            return nested
+    return ws_dir
+
+
+def _list_real_files(folder: str, limit: int = 40) -> List[str]:
+    """Nama file yang BENAR-BENAR ada di disk (bukan asumsi)."""
+    if not folder or not os.path.isdir(folder):
+        return []
+    out: List[str] = []
+    try:
+        for name in sorted(os.listdir(folder)):
+            if name.startswith("."):
+                continue
+            if os.path.isfile(os.path.join(folder, name)):
+                out.append(name)
+            if len(out) >= limit:
+                break
+    except Exception:
+        return []
+    return out
+
+
+def build_ground_truth(workspace: str = "", project: str = "") -> str:
+    """Konteks nyata dari filesystem: workspace, project, isi raw/final, alat aktif."""
+    lines: List[str] = ["[GROUND TRUTH DARI DISK - HANYA INI YANG NYATA]"]
+    ws_dir = workspace_dir(workspace) if workspace else ""
+    ws_meta = _safe_read_json(os.path.join(ws_dir, "workspace.json")) if ws_dir else {}
+    if workspace:
+        lines.append(f"Workspace: {ws_meta.get('name') or workspace} (id: {workspace})")
+        lines.append(f"- niche: {ws_meta.get('niche') or '-'}")
+        lines.append(f"- gaya bahasa: {ws_meta.get('style') or ws_meta.get('tone') or '-'}")
+        lines.append(f"- rasio default: {ws_meta.get('aspect_ratio') or '-'}")
+        lines.append(f"- larangan gaya: {ws_meta.get('forbidden_styles') or '-'}")
+        lines.append(
+            "- aturan penamaan: "
+            + (ws_meta.get('naming_rule') or 'tanpa label Eps otomatis, pakai judul topik nyata')
+        )
+    p_dir = project_dir(workspace, project) if workspace else ""
+    p_meta = _safe_read_json(os.path.join(p_dir, "project.json")) if p_dir else {}
+    if workspace:
+        raw_files = _list_real_files(os.path.join(p_dir, "raw")) if p_dir else []
+        final_files = _list_real_files(os.path.join(p_dir, "final")) if p_dir else []
+        title = p_meta.get('title') or p_meta.get('name') or (project or workspace)
+        lines.append(f"Project aktif: {project or workspace} - \"{title}\"")
+        lines.append(f"- status: {p_meta.get('status') or p_meta.get('stage') or 'draft'}")
+        if p_meta.get('model'):
+            lines.append(f"- model pilihan: {p_meta.get('model')}")
+        lines.append(
+            "- file raw/ nyata ({}): {}".format(len(raw_files), ", ".join(raw_files) if raw_files else "kosong")
+        )
+        lines.append(
+            "- file final/ nyata ({}): {}".format(len(final_files), ", ".join(final_files) if final_files else "kosong")
+        )
+    lines.append(
+        "Alat yang BENAR-BENAR tersedia sekarang: run_studio_cli (project/script/scene/media/render), "
+        "read_workspace_file, write_workspace_file."
+    )
+    lines.append(
+        "ATURAN ANTI-HALUSINASI:\n"
+        "1. DILARANG menyebut file, naskah, aset, atau hasil render yang tidak ada di daftar di atas.\n"
+        "2. DILARANG mengklaim sudah membuat/menyimpan/menyusun/menyelesaikan sesuatu tanpa "
+        "pemanggilan alat nyata yang mengembalikan sukses + path file fisik.\n"
+        "3. Jika belum bisa dieksekusi otomatis, katakan jujur apa yang bisa dilakukan sekarang.\n"
+        "4. Jangan mengarang isi project.json atau workspace.json; baca dulu bila perlu."
+    )
+    return "\n".join(lines)
+
+
 def build_system_context(state: Dict[str, Any]) -> str:
     wm = state.get("working_memory") or {}
     visual = state.get("visual_memory") or []
@@ -485,6 +579,8 @@ def build_handoff_payload(
 
     if provider in CLI_PROVIDERS or provider == "cli":
         block = build_cli_handoff_block(state, provider or "cli", target_model)
+        if extra_system:
+            block = extra_system.strip() + "\n\n" + block
         return {
             "format": "cli",
             "provider": provider,

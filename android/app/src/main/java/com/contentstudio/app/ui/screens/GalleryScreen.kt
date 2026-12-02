@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -34,8 +35,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.contentstudio.app.runtime.GalleryFile
 import com.contentstudio.app.runtime.GalleryProjectFolder
 import com.contentstudio.app.runtime.LinuxRuntimeManager
+import com.contentstudio.app.runtime.StudioProjectsRepository
 import com.contentstudio.app.runtime.StudioRepository
 import com.contentstudio.app.ui.components.StudioBottomBar
 import com.contentstudio.app.ui.components.StudioCover
@@ -62,14 +65,35 @@ fun GalleryScreen(
     onSelectTab: (StudioRootTab) -> Unit,
     onOpenSettings: () -> Unit = {},
     onOpenProject: (String, String) -> Unit,
+    onOpenFile: (workspace: String, path: String, fullPath: String, isVideo: Boolean) -> Unit =
+        { _, _, _, _ -> },
 ) {
     val tree by StudioRepository.galleryTree.collectAsState()
+    val workspaces by StudioProjectsRepository.workspaces.collectAsState()
     var nicheFilter by remember { mutableStateOf("") }
     var loaded by remember { mutableStateOf(false) }
+    var selectedWorkspace by remember { mutableStateOf("") }
+    var workspaceFiles by remember { mutableStateOf<List<GalleryFile>>(emptyList()) }
+    var filesLoading by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { StudioRepository.refreshGallery() }
+        withContext(Dispatchers.IO) {
+            StudioRepository.refreshGallery()
+            StudioProjectsRepository.refreshWorkspaces()
+        }
         loaded = true
+    }
+
+    LaunchedEffect(selectedWorkspace) {
+        if (selectedWorkspace.isBlank()) {
+            workspaceFiles = emptyList()
+            return@LaunchedEffect
+        }
+        filesLoading = true
+        workspaceFiles = withContext(Dispatchers.IO) {
+            StudioProjectsRepository.workspaceGallery(selectedWorkspace)
+        }
+        filesLoading = false
     }
 
     val niches = tree.projects.map { it.niche }.filter { it.isNotBlank() }.distinct()
@@ -103,7 +127,32 @@ fun GalleryScreen(
                 },
             )
 
-            if (niches.isNotEmpty()) {
+            if (workspaces.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = DS.Space16, vertical = DS.Space8),
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+                ) {
+                    item {
+                        StudioFilterChip(
+                            label = "Semua workspace",
+                            selected = selectedWorkspace.isBlank(),
+                            onClick = { selectedWorkspace = "" },
+                        )
+                    }
+                    items(workspaces, key = { it.id }) { ws ->
+                        StudioFilterChip(
+                            label = "${ws.name} · ${ws.finalCount}",
+                            selected = selectedWorkspace == ws.id,
+                            onClick = {
+                                selectedWorkspace = if (selectedWorkspace == ws.id) "" else ws.id
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (niches.isNotEmpty() && selectedWorkspace.isBlank()) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = DS.Space16, vertical = DS.Space8),
@@ -133,6 +182,28 @@ fun GalleryScreen(
             ) {
                 when {
                     !loaded -> StudioSkeletonGrid()
+                    selectedWorkspace.isNotBlank() && filesLoading -> StudioSkeletonGrid()
+                    selectedWorkspace.isNotBlank() && workspaceFiles.isEmpty() -> StudioEmptyState(
+                        text = "Workspace ini belum punya hasil jadi di folder final.",
+                        actionLabel = "Buka Beranda",
+                        onAction = { onSelectTab(StudioRootTab.PROJECTS) },
+                    )
+                    selectedWorkspace.isNotBlank() -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(DS.Space16),
+                        verticalArrangement = Arrangement.spacedBy(DS.Space8),
+                    ) {
+                        items(workspaceFiles, key = { it.path }) { file ->
+                            GalleryFileRow(file) {
+                                onOpenFile(
+                                    file.workspace,
+                                    file.name,
+                                    file.path,
+                                    isVideoFile(file.name),
+                                )
+                            }
+                        }
+                    }
                     projects.isEmpty() -> StudioEmptyState(
                         text = "Belum ada hasil render atau bahan.",
                         actionLabel = "Buka Beranda",
@@ -174,6 +245,41 @@ internal fun openGalleryProject(
         branches.size == 1 -> onOpenBranch(project.projectId, branches.first().branchId)
         else -> onOpenBranch(project.projectId, "")
     }
+}
+
+@Composable
+private fun GalleryFileRow(file: GalleryFile, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DS.ShapeCard)
+            .background(DS.BgSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = DS.Space12, vertical = DS.Space10),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = file.name,
+                style = DS.TypeHeader,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (file.project.isBlank()) file.workspace else file.project,
+                style = DS.TypeMeta,
+                color = DS.TextMuted,
+                maxLines = 1,
+            )
+        }
+        Text(text = "Buka", style = DS.TypeMeta, color = DS.TextSecondary)
+    }
+}
+
+private fun isVideoFile(name: String): Boolean {
+    val lower = name.lowercase()
+    return listOf(".mp4", ".mov", ".mkv", ".webm", ".avi").any { lower.endsWith(it) }
 }
 
 @Composable

@@ -38,6 +38,33 @@ TASK_LABELS = {
     "fast_chat": "Chat Cepat",
 }
 
+# Tiga keahlian nyata yang dipakai Auto untuk memilih model.
+SKILL_LABELS = {
+    "heavy_writing_reasoning": "Penulisan & Penalaran",
+    "fast_lightweight": "Cepat Ringan",
+    "structured_tool": "Terstruktur & Tool",
+}
+
+TASK_SKILL = {
+    "deep_creative": "heavy_writing_reasoning",
+    "complex_agent": "heavy_writing_reasoning",
+    "multimodal_visual": "heavy_writing_reasoning",
+    "pipeline_execution": "structured_tool",
+    "fast_chat": "fast_lightweight",
+}
+
+
+def skill_for_task(task_type: str) -> str:
+    return TASK_SKILL.get(str(task_type or ""), "fast_lightweight")
+
+
+def routing_reason(profile: Dict[str, Any]) -> str:
+    """Kalimat singkat yang bisa ditampilkan di bawah balasan AI."""
+    skill = str(profile.get("skill") or skill_for_task(profile.get("task_type")))
+    label = SKILL_LABELS.get(skill, skill)
+    task = str(profile.get("label") or TASK_LABELS.get(profile.get("task_type"), "Chat Cepat"))
+    return f"{label} · {task}"
+
 # Prioritas per profil (provider, model-preference). Model kosong = pilih model
 # pertama yang memenuhi kapabilitas.
 TASK_PRIORITIES: Dict[str, List[Dict[str, Any]]] = {
@@ -169,9 +196,13 @@ def classify_task(prompt: str, attachments: Optional[List[str]] = None,
         "complex_agent": "deep",
     }[task_type]
 
+    skill = skill_for_task(task_type)
     return {
         "task_type": task_type,
         "label": TASK_LABELS[task_type],
+        "skill": skill,
+        "skill_label": SKILL_LABELS.get(skill, skill),
+        "routing_reason": routing_reason({"skill": skill, "label": TASK_LABELS[task_type]}),
         "requires_multimodal": requires_multimodal,
         "requires_tools": requires_tools,
         "requires_reasoning": requires_reasoning,

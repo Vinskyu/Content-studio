@@ -608,14 +608,22 @@ def _base_system_prompt(mode: str = "director") -> str:
         "fast": "Mode CEPAT: jawab dan eksekusi seefisien mungkin.",
     }.get(mode, "Mode SUTRADARA.")
     return (
-        "Kamu adalah ContentStudio Autonomous AI Agent V3.7, sutradara & produser video.\n"
+        "Kamu adalah rekan kerja AI di ContentStudio: sutradara, penulis, dan operator produksi.\n"
         f"{mode_line}\n"
-        "ATURAN KERAS:\n"
+        "GAYA RESPONS:\n"
+        "- Ikuti maksud user secara natural. Diajak berdiskusi: diskusikan. Diminta mengeksekusi: eksekusi.\n"
+        "- DILARANG menjawab semua pesan dengan format formulir kaku (judul-nomor-kesimpulan) "
+        "bila user hanya mengobrol atau bertanya singkat.\n"
+        "- Bahasa Indonesia manusiawi, langsung ke inti, tanpa filler dan tanpa emoji.\n"
+        "ATURAN KERJA:\n"
         "1. Dukung short & long-form serta rasio 16:9, 9:16, 1:1, 4:5.\n"
-        "2. Jangan menyuruh user klik manual; gunakan tool untuk mengeksekusi.\n"
+        "2. Jangan menyuruh user klik manual; gunakan alat yang tersedia untuk mengeksekusi.\n"
         "3. Progres hanya ke stderr lewat marker [STEP]/[THINK]; jawaban utama bersih.\n"
-        "4. Bahasa Indonesia ringkas, langsung ke inti, tanpa filler.\n"
-        "5. Jangan membaca ulang seluruh proyek dari nol bila konteks handoff sudah tersedia.\n"
+        "4. Jangan membaca ulang seluruh proyek dari nol bila konteks handoff sudah tersedia.\n"
+        "5. GROUND TRUTH di bawah berasal dari disk. Itu satu-satunya daftar file nyata.\n"
+        "6. DILARANG mengarang isi file, naskah, aset, atau hasil render yang tidak ada.\n"
+        "7. DILARANG mengklaim sudah membuat/menyimpan/merender sesuatu tanpa hasil alat nyata "
+        "yang berisi status sukses dan path file fisik. Bila belum bisa, katakan jujur.\n"
     )
 
 
@@ -1045,15 +1053,22 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
                    workspace: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     provider = (provider or "auto").lower()
     usage_summary = ut.summary()
+    manual_requested = provider != "auto"
     if provider != "auto":
-        # Model terpilih bisa hilang setelah daftar /models disegarkan: kembali
-        # ke Auto dengan satu kalimat pemberitahuan, bukan galat.
+        # Pilihan manual TIDAK PERNAH ditimpa diam-diam. Bila model yang diminta
+        # tidak ada, kembalikan galat asli agar user memilih model lain.
         from engine import model_discovery as md
 
         selection = md.resolve_selection(cfg, provider, model or "")
         if selection.get("notice"):
-            _emit_think(selection["notice"])
-            provider, model = "auto", None
+            raise HubError(
+                0,
+                f"Model {model or '-'} tidak tersedia lagi di {provider}. "
+                "Pilih model lain di Agent · Model; tidak ada penggantian otomatis.",
+                provider,
+            )
+        provider = selection.get("provider") or provider
+        model = selection.get("model") or model
     if provider == "auto":
         profile = tr.classify_task(user_prompt, attachments,
                                    {"active_project": workspace, "aspect_ratio": cfg.get("active_model")})
@@ -1069,6 +1084,13 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
 
     configured = pc.is_configured(provider, cfg)
     if not configured and provider != "antigravity":
+        if manual_requested:
+            raise HubError(
+                0,
+                f"Provider {provider} belum dikonfigurasi (kunci API belum ada). "
+                "Pilih provider lain; tidak ada penggantian otomatis.",
+                provider,
+            )
         provider = "antigravity"
         chosen_model = "default"
         configured = True
@@ -1079,6 +1101,13 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
         )
     model_info = pc.get_model(provider, chosen_model, cfg)
     if not model_info:
+        if manual_requested:
+            raise HubError(
+                0,
+                f"Model {chosen_model or '-'} tidak tersedia di {provider}. "
+                "Pilih model lain; tidak ada penggantian otomatis.",
+                provider,
+            )
         if provider != "antigravity":
             provider = "antigravity"
             model_info = pc.get_model("antigravity", "default", cfg)
@@ -1093,6 +1122,8 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
         "configured": configured,
         "task_type": profile["task_type"],
         "label": profile["label"],
+        "skill": profile.get("skill", ""),
+        "routing_reason": profile.get("routing_reason", ""),
         "profile": profile,
         "fallback_chain": [],
     }
@@ -1110,25 +1141,36 @@ def _candidate_latency_ms(provider: str, model: str) -> float:
     return model_policy.initial_latency_ms(provider)
 
 
-def _order_candidates(pool: List[Dict[str, Any]], task_kind: str) -> List[Dict[str, Any]]:
-    """Urutan menurut jenis tugas (M3).
+def _order_candidates(pool: List[Dict[str, Any]], task_kind: str,
+                      skill: str = "") -> List[Dict[str, Any]]:
+    """Urutan menurut keahlian nyata tugas.
 
-    Berat: kualitas dulu \u2014 Antigravity paling depan, lalu model kuat gratis
-    lain, tercepat di antara yang sederajat.
-    Ringan: kecepatan dulu \u2014 model cepat terukur terendah, Antigravity
-    sebagai cadangan terakhir.
+    heavy_writing_reasoning: model ber-flag reasoning lebih dulu, lalu kualitas.
+    fast_lightweight: latensi terukur terendah lebih dulu.
+    structured_tool: model dengan capabilities.tools lebih dulu.
     """
     rules = model_policy.routing()
     heavy = task_kind == "heavy"
     wanted_tier = rules["heavy_tier"] if heavy else rules["light_tier"]
     first = rules["heavy_first"] if heavy else []
     last = [] if heavy else rules["light_last"]
+    skill = str(skill or "")
 
     def sort_key(cand: Dict[str, Any]):
         pid = str(cand.get("provider") or "")
+        caps = cand.get("caps") or {}
+        if skill == "fast_lightweight":
+            skill_rank = 0
+        elif skill == "structured_tool":
+            skill_rank = 0 if caps.get("tools") else 1
+        elif skill == "heavy_writing_reasoning":
+            skill_rank = 0 if caps.get("reasoning") else 1
+        else:
+            skill_rank = 0
         return (
             0 if pid in first else 1,
             1 if (pid in last and pid not in first) else 0,
+            skill_rank,
             0 if cand.get("tier") == wanted_tier else 1,
             _candidate_latency_ms(pid, str(cand.get("model") or "")),
             0 if cand.get("proven") else 1,
@@ -1186,12 +1228,20 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
                 "unclassified": not tier,
                 "kind": row.get("kind") or "direct",
                 "proven": bool(row_state["proven_free"]),
+                "caps": item.get("capabilities") or {},
                 "task_type": task_type,
             }
             (tiered if tier else unclassified).append(candidate)
     # Anti-kosong: selama ada provider siap, Auto tidak boleh kosong.
     pool = tiered or unclassified
-    ordered = _order_candidates(pool, kind)
+    skill = str(profile.get("skill") or "")
+    if skill == "structured_tool":
+        # Tugas terstruktur/tool hanya memakai model yang terverifikasi punya
+        # capabilities.tools, selama kandidat seperti itu ada.
+        with_tools = [c for c in pool if (c.get("caps") or {}).get("tools")]
+        if with_tools:
+            pool = with_tools
+    ordered = _order_candidates(pool, kind, skill)
     return qg.prepare_candidates(ordered, task_type, conversation_id)
 
 
@@ -1393,6 +1443,7 @@ def run_agent_turn(
     timeout: float = 180.0,
     force_manual: bool = False,
     bypass_cooldown: bool = False,
+    project: str = "",
 ) -> Dict[str, Any]:
     """Eksekusi satu giliran agen lewat hub: route → handoff → fallback → record.
 
@@ -1406,10 +1457,13 @@ def run_agent_turn(
     _sync_working_memory(workspace, session_id)
 
     prefs = project_prefs.options(workspace)
-    auto_free = bool(prefs.get("auto_free", True)) and not force_manual
-    manual = (provider or "auto").lower() != "auto"
+    # Manual berarti user memilih provider/model eksplisit. Itu TIDAK BOLEH
+    # ditimpa sakelar Auto gratis, yang hanya mengatur mode Auto.
+    requested_manual = (provider or "auto").lower() != "auto" or bool(force_manual)
+    auto_free = bool(prefs.get("auto_free", True)) and not requested_manual
+    manual = requested_manual
     if auto_free:
-        # Satu sakelar Auto gratis: daftar model disembunyikan, Auto yang memilih.
+        # Satu sakelar Auto gratis: hanya mode Auto yang memilih modelnya.
         manual = False
 
     profile = tr.classify_task(user_prompt, attachments,
@@ -1431,7 +1485,28 @@ def run_agent_turn(
                      "task_type": profile.get("task_type"), "label": profile.get("label"),
                      "profile": profile}
     else:
-        route = _resolve_route(provider, model, effort, user_prompt, attachments, workspace, cfg)
+        try:
+            route = _resolve_route(provider, model, effort, user_prompt, attachments,
+                                   workspace, cfg)
+        except HubError as exc:
+            # Galat pilihan manual: pesan asli + satu aksi ganti model.
+            meta = {
+                "mode": "manual", "taskType": profile.get("task_type"),
+                "provider": str(provider or ""), "model": str(model or ""),
+                "actualProvider": "", "actualModel": "", "queued": False,
+                "notice": str(exc), "cause": "manual_model_unavailable",
+                "action": "open_agent_picker", "actionLabel": "Ganti model",
+                "routingReason": profile.get("routing_reason", ""),
+            }
+            _emit_meta(meta)
+            if event_callback:
+                try:
+                    event_callback({"type": "meta", **meta})
+                except Exception:
+                    pass
+            return {"status": "error", "queued": False, "reply": str(exc),
+                    "provider": str(provider or ""), "model": str(model or ""),
+                    "task_type": profile.get("task_type"), "meta": meta, "steps": []}
         if not route.get("configured", True):
             raise HubError(0, f"Provider {route.get('provider')} belum dikonfigurasi",
                            route.get("provider", ""))
@@ -1465,6 +1540,15 @@ def run_agent_turn(
                     cand["thinking_auto"] = auto_level
 
     allow_fallback = not manual
+    # Konteks disk nyata: workspace induk + project aktif (bukan asumsi).
+    context_key = f"{workspace}::{project}" if (workspace and project) else (workspace or project)
+    try:
+        ground_truth = cm.build_ground_truth(workspace, project)
+    except Exception:
+        ground_truth = ""
+    base_system = _base_system_prompt(mode)
+    if ground_truth:
+        base_system = base_system + "\n\n" + ground_truth
 
     def _invoke(cand: Dict[str, Any]) -> Dict[str, Any]:
         pid = str(cand.get("provider") or "")
@@ -1472,7 +1556,7 @@ def run_agent_turn(
         call_started = time.time()
         try:
             handoff = cm.build_handoff_payload(
-                session_id, pid, mid, workspace, extra_system=_base_system_prompt(mode)
+                session_id, pid, mid, context_key, extra_system=base_system
             )
             if pid in pc.CLI_PROVIDERS:
                 result = run_cli_agent(pid, mid, handoff.get("handoff_block", ""), user_prompt,
@@ -1715,18 +1799,22 @@ def run_agent_turn(
         for path in attachments:
             visual_summaries[path] = summary_source
     cm.record_turn("user", user_prompt, used_model, used_provider, "", session_id,
-                   workspace, attachments=attachments)
+                   context_key, attachments=attachments)
     cm.record_turn("assistant", reply, used_model, used_provider,
-                   " ; ".join(tool_steps)[:600], session_id, workspace,
+                   " ; ".join(tool_steps)[:600], session_id, context_key,
                    attachments=attachments, visual_summaries=visual_summaries)
     for step in tool_steps:
-        cm.add_completed_step(step, session_id, workspace)
+        cm.add_completed_step(step, session_id, context_key)
 
     meta = {
         "mode": "auto" if (provider or "auto").lower() == "auto" else "manual",
         "taskType": profile.get("task_type"),
+        "skill": profile.get("skill", ""),
+        "routingReason": profile.get("routing_reason", ""),
         "provider": used_provider,
         "model": used_model,
+        "actualProvider": used_provider,
+        "actualModel": used_model,
         "multimodal": bool(result.get("multimodal")),
         "tokens": tokens,
         "latencyMs": int((time.time() - started) * 1000),

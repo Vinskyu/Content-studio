@@ -234,6 +234,10 @@ data class HubMeta(
     val unclassified: Boolean = false,
     val retryProvider: String = "",
     val retryModel: String = "",
+    val skill: String = "",
+    val routingReason: String = "",
+    val actualProvider: String = "",
+    val actualModel: String = "",
 )
 
 data class HubModelOption(
@@ -2529,6 +2533,7 @@ object LinuxRuntimeManager {
         onSuggestions: ((List<String>) -> Unit)? = null,
         onDataWarning: ((provider: String, text: String) -> Unit)? = null,
         forceManual: Boolean = false,
+        project: String = "",
         onDelta: (String) -> Unit,
         onDone: (String) -> Unit,
         onError: (String) -> Unit,
@@ -2545,6 +2550,7 @@ object LinuxRuntimeManager {
                     put("mode", mode)
                 }
                 put("hub", true)
+                if (project.isNotBlank()) put("project", project)
                 put("provider", provider.ifBlank { "auto" })
                 if (model.isNotBlank() && model != "smart-auto") put("model", model)
                 put("effort", effort)
@@ -2654,6 +2660,10 @@ object LinuxRuntimeManager {
                                             ?.optString("provider", "") ?: "",
                                         retryModel = obj.optJSONObject("retryOther")
                                             ?.optString("model", "") ?: "",
+                                        skill = obj.optString("skill", ""),
+                                        routingReason = obj.optString("routingReason", ""),
+                                        actualProvider = obj.optString("actualProvider", ""),
+                                        actualModel = obj.optString("actualModel", ""),
                                         )
                                     )
                                 } else if (currentEvent == "suggestions" || type == "suggestions") {

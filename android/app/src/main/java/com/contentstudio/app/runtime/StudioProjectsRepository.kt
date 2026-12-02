@@ -173,6 +173,46 @@ data class ReferenceJobState(
     val canUpdateYtdlp: Boolean = false,
 )
 
+/** Satu Project nyata di dalam Workspace (workspaces/<ws>/projects/<id>). */
+data class WorkspaceProject(
+    val id: String,
+    val workspace: String,
+    val title: String,
+    val status: String = "draft",
+    val model: String = "",
+    val aspectRatio: String = "9:16",
+    val rawCount: Int = 0,
+    val finalCount: Int = 0,
+    val finalFiles: List<String> = emptyList(),
+) {
+    val statusLabel: String
+        get() = when (status) {
+            "selesai" -> "Selesai"
+            "proses" -> "Proses"
+            else -> "Draf"
+        }
+}
+
+/** Workspace induk: identitas + daftar project nyata. */
+data class StudioWorkspace(
+    val id: String,
+    val name: String,
+    val niche: String = "",
+    val style: String = "",
+    val aspectRatio: String = "9:16",
+    val projects: List<WorkspaceProject> = emptyList(),
+) {
+    val finalCount: Int get() = projects.sumOf { it.finalCount }
+}
+
+data class GalleryFile(
+    val workspace: String,
+    val project: String,
+    val name: String,
+    val path: String,
+    val kind: String = "final",
+)
+
 /** Draf ide lokal yang belum diterima menjadi proyek. */
 data class IdeaDraft(
     val id: String,
@@ -199,6 +239,9 @@ object StudioProjectsRepository {
 
     private val _niches = MutableStateFlow<List<String>>(emptyList())
     val niches: StateFlow<List<String>> = _niches.asStateFlow()
+
+    private val _workspaces = MutableStateFlow<List<StudioWorkspace>>(emptyList())
+    val workspaces: StateFlow<List<StudioWorkspace>> = _workspaces.asStateFlow()
 
     private val _branches = MutableStateFlow<Map<String, List<BranchSummary>>>(emptyMap())
     val branches: StateFlow<Map<String, List<BranchSummary>>> = _branches.asStateFlow()
@@ -265,6 +308,88 @@ object StudioProjectsRepository {
             }
         }
         return list
+    }
+
+    /** Workspace -> daftar project nyata dari disk (bukan asumsi UI). */
+    fun refreshWorkspaces(): List<StudioWorkspace> {
+        val res = StudioApiClient.getBlocking("/api/workspaces")
+        val arr = res.optJSONArray("workspaces") ?: return _workspaces.value
+        val list = mutableListOf<StudioWorkspace>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val projectsArr = obj.optJSONArray("projects")
+            val projects = mutableListOf<WorkspaceProject>()
+            if (projectsArr != null) {
+                for (p in 0 until projectsArr.length()) {
+                    val po = projectsArr.optJSONObject(p) ?: continue
+                    val filesArr = po.optJSONArray("final_files")
+                    val files = mutableListOf<String>()
+                    if (filesArr != null) {
+                        for (f in 0 until filesArr.length()) files.add(filesArr.optString(f))
+                    }
+                    projects.add(
+                        WorkspaceProject(
+                            id = po.optString("id", po.optString("project_id")),
+                            workspace = obj.optString("id"),
+                            title = po.optString("title", po.optString("id")),
+                            status = po.optString("status", "draft"),
+                            model = po.optString("model"),
+                            aspectRatio = po.optString("aspect_ratio", "9:16"),
+                            rawCount = po.optInt("raw_count", 0),
+                            finalCount = po.optInt("final_count", 0),
+                            finalFiles = files,
+                        ),
+                    )
+                }
+            }
+            list.add(
+                StudioWorkspace(
+                    id = obj.optString("id"),
+                    name = obj.optString("name", obj.optString("id")),
+                    niche = obj.optString("niche"),
+                    style = obj.optString("style"),
+                    aspectRatio = obj.optString("aspect_ratio", "9:16"),
+                    projects = projects,
+                ),
+            )
+        }
+        _workspaces.value = list
+        return list
+    }
+
+    /** Buat project baru di dalam workspace; hasil nyata dari bridge. */
+    fun createWorkspaceProject(workspace: String, title: String, aspectRatio: String = "9:16"): JSONObject {
+        val res = StudioApiClient.postBlocking(
+            "/api/workspaces/$workspace/projects",
+            JSONObject().put("title", title).put("aspect_ratio", aspectRatio),
+        )
+        if (res.isOk) {
+            refreshWorkspaces()
+            scope.launch { refreshProjects() }
+        }
+        return res.body
+    }
+
+    fun workspaceGallery(workspace: String): List<GalleryFile> {
+        val res = StudioApiClient.getBlocking(
+            "/api/workspaces/$workspace/gallery",
+            timeoutMs = 30_000,
+        )
+        val arr = res.optJSONArray("items") ?: return emptyList()
+        val out = mutableListOf<GalleryFile>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out.add(
+                GalleryFile(
+                    workspace = obj.optString("workspace", workspace),
+                    project = obj.optString("project"),
+                    name = obj.optString("name"),
+                    path = obj.optString("path"),
+                    kind = obj.optString("kind", "final"),
+                ),
+            )
+        }
+        return out
     }
 
     fun loadBranches(project: String): List<BranchSummary> {

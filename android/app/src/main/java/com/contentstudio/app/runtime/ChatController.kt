@@ -106,10 +106,23 @@ object ChatController {
         _hubQuotaStatus.value = status.ifBlank { "ok" }
     }
 
-    fun setHubSelection(provider: String, model: String = "smart-auto", effort: String = "medium") {
+    /** Simpan pilihan model juga ke server agar tidak kembali ke Auto setelah restart. */
+    fun setHubSelection(
+        provider: String,
+        model: String = "smart-auto",
+        effort: String = "medium",
+        persist: Boolean = true,
+    ) {
         _hubProvider.value = provider.ifBlank { "auto" }.lowercase()
         _hubModel.value = model.ifBlank { "smart-auto" }
         _hubEffort.value = effort.ifBlank { "medium" }.lowercase()
+        if (!persist) return
+        val payload = org.json.JSONObject().apply {
+            put("active_provider", _hubProvider.value)
+            put("active_model", if (_hubProvider.value == "auto") "smart-auto" else _hubModel.value)
+            put("reasoning_effort", _hubEffort.value)
+        }
+        scope.launch { LinuxRuntimeManager.saveHubSettings(payload) }
     }
 
     fun setHubEffort(effort: String) {
@@ -510,7 +523,12 @@ object ChatController {
         return sendMessage(prompt, workspace, forceManual = true)
     }
 
-    fun sendMessage(prompt: String, workspace: String, forceManual: Boolean = false): Boolean {
+    fun sendMessage(
+        prompt: String,
+        workspace: String,
+        forceManual: Boolean = false,
+        projectId: String = "",
+    ): Boolean {
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isEmpty()) return false
 
@@ -675,6 +693,7 @@ object ChatController {
                     model = activeModel,
                     forceManual = forceManual,
                     effort = activeEffort,
+                    project = projectId,
                     attachments = currentAttachments,
                     onMeta = { meta ->
                         receivedMeta = meta

@@ -1038,6 +1038,7 @@ def execute_command(
     session_id: Optional[str] = None,
     on_delta: Optional[Callable[[str], None]] = None,
     force_manual: bool = False,
+    project: str = "",
 ) -> Dict[str, Any]:
     """
     Pintu masuk interaktif utama:
@@ -1066,6 +1067,7 @@ def execute_command(
             on_delta=on_delta,
             event_callback=event_callback,
             force_manual=force_manual,
+            project=project,
         )
         return {
             "status": "ok",
@@ -1103,6 +1105,7 @@ if __name__ == "__main__":
     parser.add_argument("--hub-chat", action="store_true", help="Mode bridge: cetak jawaban final polos ke stdout")
     parser.add_argument("--force-manual", action="store_true",
                         help="Pakai provider/model yang diminta walau Auto gratis aktif")
+    parser.add_argument("--project", default="", help="ID project aktif di dalam workspace")
     parser.add_argument("--bridge-port", default=None, help="Port server studio-bridge lokal")
     args = parser.parse_args()
 
@@ -1128,6 +1131,7 @@ if __name__ == "__main__":
             model=args.model, effort=args.effort, session_id=args.session_id,
             on_delta=_emit_delta if args.hub_chat else None,
             force_manual=bool(args.force_manual),
+            project=args.project or "",
         )
         if args.hub_chat:
             # Bridge membaca stdout sebagai delta; marker progres tetap di stderr.

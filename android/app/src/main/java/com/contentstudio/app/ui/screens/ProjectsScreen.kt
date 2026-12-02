@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -52,6 +53,8 @@ import com.contentstudio.app.runtime.LocalStore
 import com.contentstudio.app.runtime.ProjectSummary
 import com.contentstudio.app.runtime.StudioProjectsRepository
 import com.contentstudio.app.runtime.StudioRepository
+import com.contentstudio.app.runtime.WorkspaceProject
+import com.contentstudio.app.runtime.StudioWorkspace
 import com.contentstudio.app.ui.components.AgentPickerSheet
 import com.contentstudio.app.ui.components.StudioBottomBar
 import com.contentstudio.app.ui.components.StudioRootTab
@@ -61,6 +64,7 @@ import com.contentstudio.app.ui.theme.StudioRowDivider
 import com.contentstudio.app.ui.theme.StudioSheet
 import com.contentstudio.app.ui.theme.StudioSheetTitle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val DS = StudioDesignSystem
@@ -79,11 +83,15 @@ fun ProjectsScreen(
     onOpenProject: (String, String, Int) -> Unit,
     onOpenChat: (prompt: String, workspace: String, format: String) -> Unit = { _, _, _ -> },
     onOpenApiKeys: () -> Unit = {},
+    onOpenWorkspaceProject: (workspace: String, projectId: String, title: String) -> Unit =
+        { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val projects by StudioProjectsRepository.projects.collectAsState()
+    val workspaces by StudioProjectsRepository.workspaces.collectAsState()
     val runtimeStatus by StudioRepository.runtimeStatus.collectAsState()
     val hubProvider by ChatController.hubProvider.collectAsState()
+    val hubModel by ChatController.hubModel.collectAsState()
     val setupError by LinuxRuntimeManager.setupError.collectAsState()
     val imeVisible = WindowInsets.isImeVisible
 
@@ -93,6 +101,11 @@ fun ProjectsScreen(
     var showAgentSheet by remember { mutableStateOf(false) }
     var showChannelSheet by remember { mutableStateOf(false) }
     var showFormatSheet by remember { mutableStateOf(false) }
+    var selectedWorkspaceId by remember { mutableStateOf("") }
+    var showCreateProject by remember { mutableStateOf(false) }
+    var newProjectTitle by remember { mutableStateOf("") }
+    var createProjectError by remember { mutableStateOf("") }
+    var creatingProject by remember { mutableStateOf(false) }
     var kiloAcked by remember { mutableStateOf(LocalStore.isKiloNoticeAcked(context)) }
     var lastSendClickMs by remember { mutableLongStateOf(0L) }
     var isSending by remember { mutableStateOf(false) }
@@ -101,11 +114,15 @@ fun ProjectsScreen(
         withContext(Dispatchers.IO) {
             StudioRepository.refreshRuntime()
             StudioProjectsRepository.refreshProjects()
+            val list = StudioProjectsRepository.refreshWorkspaces()
+            if (selectedWorkspaceId.isBlank()) {
+                selectedWorkspaceId = list.firstOrNull()?.id ?: ""
+            }
         }
     }
 
-    val activeProviderLabel = remember(hubProvider) {
-        when (hubProvider.lowercase()) {
+    val activeProviderLabel = remember(hubProvider, hubModel) {
+        val providerLabel = when (hubProvider.lowercase()) {
             "", "auto" -> "Auto"
             "groq" -> "Groq"
             "gemini" -> "Gemini"
@@ -117,7 +134,18 @@ fun ProjectsScreen(
             "antigravity" -> "Antigravity"
             else -> hubProvider
         }
+        // Mode manual: tampilkan model yang benar-benar aktif, bukan hanya provider.
+        if (hubProvider.isNotBlank() && hubProvider.lowercase() != "auto" &&
+            hubModel.isNotBlank() && hubModel != "smart-auto"
+        ) {
+            "$providerLabel · ${hubModel.take(22)}"
+        } else {
+            providerLabel
+        }
     }
+
+    val activeWorkspace = workspaces.firstOrNull { it.id == selectedWorkspaceId }
+    val workspaceProjects: List<WorkspaceProject> = activeWorkspace?.projects.orEmpty()
 
     val statusDotColor = when {
         setupError != null -> DS.AccentDanger
@@ -271,21 +299,6 @@ fun ProjectsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(DS.Space6),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(DS.TouchTarget)
-                                .clip(DS.ShapeButton)
-                                .border(1.dp, DS.DividerSubtle, DS.ShapeButton)
-                                .clickable { onOpenChat("", if (selectedTarget == "Bebas") "" else selectedTarget, selectedFormat) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = "Lampiran",
-                                tint = DS.TextPrimary,
-                                modifier = Modifier.size(DS.IconSize),
-                            )
-                        }
                         HomeControlPill(
                             label = selectedTarget,
                             onClick = { showChannelSheet = true },
@@ -317,16 +330,52 @@ fun ProjectsScreen(
                 }
             }
 
-            // Daftar Channel / Proyek (list vertikal flat bergaris tipis 1dp)
+            // Workspace induk (setiap workspace punya banyak project sendiri)
             Text(
-                text = "PROYEK & CHANNEL",
+                text = "WORKSPACE",
                 style = DS.TypeLabel,
                 color = DS.TextMuted,
                 modifier = Modifier.padding(horizontal = DS.Space16, vertical = DS.Space6),
             )
+            if (workspaces.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = DS.Space16,
+                        vertical = DS.Space4,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+                ) {
+                    items(workspaces, key = { it.id }) { ws ->
+                        HomeControlPill(
+                            label = "${ws.name} (${ws.projects.size})",
+                            selected = ws.id == selectedWorkspaceId,
+                            onClick = { selectedWorkspaceId = ws.id },
+                        )
+                    }
+                }
+            }
             StudioRowDivider()
 
-            if (projects.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DS.TouchTarget)
+                    .clickable {
+                        newProjectTitle = ""
+                        createProjectError = ""
+                        showCreateProject = true
+                    }
+                    .padding(horizontal = DS.Space16, vertical = DS.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(text = "Project baru", style = DS.TypeHeader, color = DS.TextPrimary)
+                Text(text = "Tambah", style = DS.TypeMeta, color = DS.TextSecondary)
+            }
+            StudioRowDivider()
+
+            if (workspaceProjects.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -334,7 +383,11 @@ fun ProjectsScreen(
                         .padding(DS.Space16),
                 ) {
                     Text(
-                        text = "Belum ada proyek tersimpan. Ketik ide di atas untuk mulai.",
+                        text = if (workspaces.isEmpty()) {
+                            "Belum ada workspace. Buat project baru untuk memulai."
+                        } else {
+                            "Workspace ini belum punya project. Tambahkan project baru."
+                        },
                         style = DS.TypeBodySmall,
                         color = DS.TextMuted,
                     )
@@ -345,9 +398,13 @@ fun ProjectsScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    items(projects, key = { it.name }) { project ->
-                        HomeProjectFlatRow(project = project) {
-                            onOpenProject(project.name, project.name, project.branchCount)
+                    items(workspaceProjects, key = { it.id }) { project ->
+                        HomeWorkspaceProjectRow(project) {
+                            onOpenWorkspaceProject(
+                                project.workspace.ifBlank { selectedWorkspaceId },
+                                project.id,
+                                project.title,
+                            )
                         }
                         StudioRowDivider()
                     }
@@ -410,18 +467,92 @@ fun ProjectsScreen(
             }
         }
     }
+
+    if (showCreateProject) {
+        StudioSheet(onDismiss = { showCreateProject = false }) {
+            StudioSheetTitle(
+                title = "Project baru",
+                subtitle = "Satu workspace bisa punya banyak project. Judul memakai topik nyata, bukan label Eps.",
+            )
+            BasicTextField(
+                value = newProjectTitle,
+                onValueChange = { newProjectTitle = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_project_title")
+                    .clip(DS.ShapeInner)
+                    .background(DS.BgCanvas)
+                    .padding(DS.Space12),
+                textStyle = DS.TypeBody.copy(color = DS.TextPrimary),
+                cursorBrush = SolidColor(DS.Accent),
+                singleLine = true,
+                decorationBox = { inner ->
+                    Box {
+                        if (newProjectTitle.isEmpty()) {
+                            Text("Judul project", style = DS.TypeBody, color = DS.TextMuted)
+                        }
+                        inner()
+                    }
+                },
+            )
+            if (createProjectError.isNotBlank()) {
+                Text(text = createProjectError, style = DS.TypeMeta, color = DS.AccentDanger)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DS.TouchTarget)
+                    .clip(DS.ShapeButton)
+                    .background(if (creatingProject) DS.BgElevated else DS.Accent)
+                    .clickable(enabled = !creatingProject) {
+                        val title = newProjectTitle.trim()
+                        if (title.isEmpty()) {
+                            createProjectError = "Judul project belum diisi."
+                            return@clickable
+                        }
+                        creatingProject = true
+                        createProjectError = ""
+                        kotlinx.coroutines.MainScope().launch {
+                            val wsName = selectedWorkspaceId.ifBlank {
+                                title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                            }
+                            val res = withContext(Dispatchers.IO) {
+                                StudioProjectsRepository.createWorkspaceProject(wsName, title, selectedFormat)
+                            }
+                            creatingProject = false
+                            if (res.optString("status") == "ok") {
+                                StudioProjectsRepository.refreshWorkspaces()
+                                selectedWorkspaceId = wsName
+                                showCreateProject = false
+                                newProjectTitle = ""
+                            } else {
+                                createProjectError = res.optString("error", "Project gagal dibuat")
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (creatingProject) "Membuat..." else "Buat project",
+                    style = DS.TypeBody,
+                    color = if (creatingProject) DS.TextMuted else DS.TextOnLight,
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun HomeControlPill(
     label: String,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .heightIn(min = DS.TouchTarget)
             .clip(DS.ShapeButton)
-            .background(DS.BgCanvas)
+            .background(if (selected) DS.TextPrimary else DS.BgCanvas)
             .border(1.dp, DS.DividerSubtle, DS.ShapeButton)
             .clickable(onClick = onClick)
             .padding(horizontal = DS.Space10),
@@ -430,10 +561,49 @@ private fun HomeControlPill(
         Text(
             text = label,
             style = DS.TypeMeta,
-            color = DS.TextPrimary,
+            color = if (selected) DS.TextOnLight else DS.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun HomeWorkspaceProjectRow(
+    project: WorkspaceProject,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = DS.RowHeight)
+            .background(DS.BgSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = DS.Space16, vertical = DS.Space10),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = project.title,
+                style = DS.TypeHeader,
+                color = DS.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = buildString {
+                    append(project.statusLabel)
+                    append(" · ").append(project.rawCount).append(" bahan")
+                    append(" · ").append(project.finalCount).append(" hasil")
+                    if (project.model.isNotBlank()) append(" · ").append(project.model)
+                },
+                style = DS.TypeMeta,
+                color = DS.TextMuted,
+                maxLines = 1,
+            )
+        }
+        Text(text = "Buka", style = DS.TypeMeta, color = DS.TextSecondary)
     }
 }
 

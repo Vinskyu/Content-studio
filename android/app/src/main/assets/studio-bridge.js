@@ -1451,6 +1451,189 @@ function projectSummaryFor(projectName) {
   };
 }
 
+// ── Layout Nyata: Workspace -> Banyak Project -> 1 Hasil Jadi ────────────────
+// workspaces/<workspace>/workspace.json + workspaces/<workspace>/projects/<id>/
+// {project.json, chat.json, raw/, final/}. Workspace lama (flat) tetap dibaca.
+
+const NESTED_PROJECT_DIRS = ['raw', 'final'];
+
+function workspaceDirOf(wsName) {
+  return path.join(WORKSPACES_DIR, slugifyName(wsName));
+}
+
+function readJsonSafe(filePath) {
+  try { return JSON.parse(fs.readFileSync(filePath, 'utf8')) || {}; } catch (_) { return {}; }
+}
+
+function ensureWorkspaceMeta(wsName, opts = {}) {
+  const clean = slugifyName(wsName);
+  if (!clean) throw new Error('Nama workspace tidak valid');
+  const dir = path.join(WORKSPACES_DIR, clean);
+  fs.mkdirSync(path.join(dir, 'projects'), { recursive: true });
+  const metaPath = path.join(dir, 'workspace.json');
+  const current = readJsonSafe(metaPath);
+  const pick = (key, fallback) => (opts[key] !== undefined ? String(opts[key] || '') : String(current[key] || fallback || ''));
+  const next = {
+    version: 1,
+    id: clean,
+    name: pick('name', clean) || clean,
+    niche: pick('niche', ''),
+    style: pick('style', ''),
+    aspect_ratio: pick('aspect_ratio', '9:16'),
+    forbidden_styles: pick('forbidden_styles', ''),
+    naming_rule: pick('naming_rule', 'tanpa label Eps otomatis; pakai judul topik nyata'),
+    updated_at: new Date().toISOString(),
+  };
+  fs.writeFileSync(metaPath, JSON.stringify(next, null, 2));
+  return { id: clean, dir, meta: next };
+}
+
+function projectDirOf(wsName, projectId) {
+  return path.join(workspaceDirOf(wsName), 'projects', slugifyName(projectId));
+}
+
+function listWorkspaceProjects(wsName) {
+  const wsDir = workspaceDirOf(wsName);
+  const meta = readJsonSafe(path.join(wsDir, 'workspace.json'));
+  const projectsDir = path.join(wsDir, 'projects');
+  const out = [];
+  if (fs.existsSync(projectsDir)) {
+    let entries = [];
+    try { entries = fs.readdirSync(projectsDir, { withFileTypes: true }); } catch (_) {}
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const pDir = path.join(projectsDir, ent.name);
+      const proj = readJsonSafe(path.join(pDir, 'project.json'));
+      const rawFiles = listRealFiles(path.join(pDir, 'raw'));
+      const finalFiles = listRealFiles(path.join(pDir, 'final'));
+      out.push({
+        id: ent.name,
+        project_id: ent.name,
+        workspace: slugifyName(wsName),
+        title: proj.title || proj.name || ent.name,
+        niche: proj.niche || meta.niche || '',
+        status: proj.status || 'draft',
+        model: proj.model || '',
+        aspect_ratio: proj.aspect_ratio || meta.aspect_ratio || '9:16',
+        raw_count: rawFiles.length,
+        final_count: finalFiles.length,
+        final_files: finalFiles,
+        updated_at: proj.updated_at || '',
+      });
+    }
+  }
+  out.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  return out;
+}
+
+function listRealFiles(dir, limit = 200) {
+  if (!dir || !fs.existsSync(dir)) return [];
+  const out = [];
+  try {
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (name.startsWith('.')) continue;
+      const full = path.join(dir, name);
+      try {
+        if (fs.statSync(full).isFile()) out.push(name);
+      } catch (_) {}
+      if (out.length >= limit) break;
+    }
+  } catch (_) {}
+  return out;
+}
+
+function createWorkspaceProject(wsName, opts = {}) {
+  const ws = ensureWorkspaceMeta(wsName, {});
+  const title = String(opts.title || opts.name || '').trim();
+  if (!title) throw new Error('Judul project tidak boleh kosong');
+  const id = slugifyName(opts.id || title);
+  if (!id) throw new Error('Judul project tidak valid');
+  const pDir = projectDirOf(ws.id, id);
+  if (fs.existsSync(pDir)) throw new Error(`Project "${id}" sudah ada di workspace ini`);
+  for (const sub of NESTED_PROJECT_DIRS) {
+    fs.mkdirSync(path.join(pDir, sub), { recursive: true });
+  }
+  const project = {
+    version: 1,
+    id,
+    workspace: ws.id,
+    title,
+    niche: String(opts.niche || ws.meta.niche || ''),
+    status: 'draft',
+    model: String(opts.model || ''),
+    agent_selection: { agent: 'auto', model: String(opts.model || '') },
+    aspect_ratio: String(opts.aspect_ratio || ws.meta.aspect_ratio || '9:16'),
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(pDir, 'project.json'), JSON.stringify(project, null, 2));
+  if (!fs.existsSync(path.join(pDir, 'chat.json'))) {
+    fs.writeFileSync(path.join(pDir, 'chat.json'), JSON.stringify({ version: 1, messages: [] }, null, 2));
+  }
+  return { ...project, path: pDir };
+}
+
+function workspaceGallery(wsName) {
+  const wsDir = workspaceDirOf(wsName);
+  const wsId = slugifyName(wsName);
+  const items = [];
+  const addFiles = (dir, projectId, kind) => {
+    for (const name of listRealFiles(dir)) {
+      items.push({
+        workspace: wsId,
+        project: projectId,
+        kind,
+        name,
+        path: path.join(dir, name),
+      });
+    }
+  };
+  const projectsDir = path.join(wsDir, 'projects');
+  if (fs.existsSync(projectsDir)) {
+    let entries = [];
+    try { entries = fs.readdirSync(projectsDir, { withFileTypes: true }); } catch (_) {}
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      addFiles(path.join(projectsDir, ent.name, 'final'), ent.name, 'final');
+    }
+  }
+  // Workspace lama: render/output di akar workspace tetap tampil.
+  addFiles(path.join(wsDir, 'renders'), wsId, 'legacy_render');
+  addFiles(path.join(wsDir, 'output'), wsId, 'legacy_output');
+  return items;
+}
+
+/** chat.json per project: riwayat nyata, bukan state UI sementara. */
+function appendProjectChat(wsName, projectId, role, content, meta) {
+  if (!wsName) return;
+  try {
+    const dir = projectId ? projectDirOf(wsName, projectId) : workspaceDirOf(wsName);
+    fs.mkdirSync(dir, { recursive: true });
+    const chatPath = path.join(dir, 'chat.json');
+    const chat = readJsonSafe(chatPath);
+    chat.version = 1;
+    if (!Array.isArray(chat.messages)) chat.messages = [];
+    chat.messages.push({
+      role: role === 'assistant' ? 'assistant' : 'user',
+      content: String(content || '').slice(0, 20000),
+      at: new Date().toISOString(),
+      provider: (meta && (meta.actualProvider || meta.provider)) || '',
+      model: (meta && (meta.actualModel || meta.model)) || '',
+    });
+    chat.messages = chat.messages.slice(-200);
+    fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+    if (projectId) {
+      const projPath = path.join(dir, 'project.json');
+      if (fs.existsSync(projPath)) {
+        const proj = readJsonSafe(projPath);
+        if (proj.status !== 'selesai') proj.status = 'proses';
+        proj.updated_at = new Date().toISOString();
+        fs.writeFileSync(projPath, JSON.stringify(proj, null, 2));
+      }
+    }
+  } catch (_) {}
+}
+
 function listWorkspaces() {
   fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
   const entries = fs.readdirSync(WORKSPACES_DIR, { withFileTypes: true });
@@ -3324,8 +3507,8 @@ async function handleHubChat(req, res, body, userMsg) {
     ? body.attachments.map(String).filter(Boolean)
     : [];
   const requestedSession = String(body.session_id || body.sessionId || '').trim();
-
   const reqWs = body.workspace ? path.basename(String(body.workspace).trim()) : '';
+  const reqProject = body.project ? path.basename(String(body.project).trim()) : '';
   let session = requestedSession ? loadSession(requestedSession) : null;
   if (!session) {
     session = ensureActiveSession(reqWs);
@@ -3344,6 +3527,7 @@ async function handleHubChat(req, res, body, userMsg) {
   }
   session.updated_at = Date.now();
   saveSession(session);
+  if (reqWs) appendProjectChat(reqWs, reqProject, 'user', userMsg);
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -3381,9 +3565,10 @@ async function handleHubChat(req, res, body, userMsg) {
     '--provider', provider || 'auto', '--session-id', session.id];
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
-  // "Ulangi dengan model lain": pakai model yang diminta walau Auto gratis aktif.
-  if (body.forceManual) args.push('--force-manual');
+  // Pilihan manual (provider eksplisit atau tombol ulangi) TIDAK boleh ditimpa Auto.
+  if (body.forceManual || (provider && provider !== 'auto')) args.push('--force-manual');
   if (activeWorkspace) args.push('--workspace', activeWorkspace);
+  if (reqProject) args.push('--project', reqProject);
   for (const file of attachments) args.push('--file', file);
 
   const proc = spawn(resolvePythonBin(), args, {
@@ -3497,6 +3682,7 @@ async function handleHubChat(req, res, body, userMsg) {
       session.messages.push({ role: 'assistant', content: finalReply, timestamp: Date.now(), meta: metaSent });
       session.updated_at = Date.now();
       saveSession(session);
+      if (activeWorkspace) appendProjectChat(activeWorkspace, reqProject, 'assistant', finalReply, metaSent);
       emit({ type: 'done', text: finalReply, session_id: session.id, meta: metaSent });
     } else {
       const fallback = finalReply || (metaSent && metaSent.notice) || errTail || `Agent Hub keluar dengan kode ${code}`;
@@ -4712,6 +4898,68 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (e) {
       return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat cabang' });
+    }
+  }
+
+  // ── Workspace -> Banyak Project + Galeri per Workspace ────────────────────
+  if (req.method === 'GET' && pathname === '/api/workspaces') {
+    fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+    const rows = [];
+    let entries = [];
+    try { entries = fs.readdirSync(WORKSPACES_DIR, { withFileTypes: true }); } catch (_) {}
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const dir = path.join(WORKSPACES_DIR, ent.name);
+      const meta = readJsonSafe(path.join(dir, 'workspace.json'));
+      const projects = listWorkspaceProjects(ent.name);
+      rows.push({
+        id: ent.name,
+        name: meta.name || ent.name,
+        niche: meta.niche || '',
+        style: meta.style || '',
+        aspect_ratio: meta.aspect_ratio || '9:16',
+        project_count: projects.length,
+        final_count: projects.reduce((n, p) => n + p.final_count, 0),
+        projects,
+      });
+    }
+    rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return sendJson(res, 200, { status: 'ok', workspaces: rows });
+  }
+
+  const wsProjectsMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/projects$/);
+  if (wsProjectsMatch) {
+    const wsName = decodeURIComponent(wsProjectsMatch[1]);
+    if (req.method === 'GET') {
+      return sendJson(res, 200, {
+        status: 'ok',
+        workspace: slugifyName(wsName),
+        projects: listWorkspaceProjects(wsName),
+      });
+    }
+    if (req.method === 'POST') {
+      let body = {};
+      try { body = await readJsonBody(req); } catch (_) {}
+      try {
+        const created = createWorkspaceProject(wsName, body);
+        return sendJson(res, 200, { status: 'ok', project: created });
+      } catch (e) {
+        return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat project' });
+      }
+    }
+  }
+
+  const wsGalleryMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/gallery$/);
+  if (req.method === 'GET' && wsGalleryMatch) {
+    const wsName = decodeURIComponent(wsGalleryMatch[1]);
+    try {
+      return sendJson(res, 200, {
+        status: 'ok',
+        workspace: slugifyName(wsName),
+        items: workspaceGallery(wsName),
+      });
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal membaca galeri' });
     }
   }
 
