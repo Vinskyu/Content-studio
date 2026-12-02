@@ -300,6 +300,18 @@ object LinuxRuntimeManager {
     private val _isServerRunning = MutableStateFlow(false)
     val isServerRunning: StateFlow<Boolean> = _isServerRunning.asStateFlow()
 
+    /** true setelah user menekan HENTIKAN di notifikasi (banner + Nyalakan Ulang). */
+    private val _isServiceStopped = MutableStateFlow(false)
+    val isServiceStopped: StateFlow<Boolean> = _isServiceStopped.asStateFlow()
+
+    private val _oauthWaiting = MutableStateFlow(false)
+    val oauthWaiting: StateFlow<Boolean> = _oauthWaiting.asStateFlow()
+
+    private val _oauthUrl = MutableStateFlow("")
+    val oauthUrl: StateFlow<String> = _oauthUrl.asStateFlow()
+
+    private const val OAUTH_TIMEOUT_MS = 95000
+
     private val _uiSyncVersion = MutableStateFlow(0L)
     val uiSyncVersion: StateFlow<Long> = _uiSyncVersion.asStateFlow()
 
@@ -504,6 +516,16 @@ object LinuxRuntimeManager {
                 val prefix = paths.prefixDir
                 val home = paths.homeDir
 
+                // JALUR CEPAT: bridge lokal sudah hidup & sehat -> jangan bootstrap ulang.
+                if (!forceRetry && quickHealthProbe()) {
+                    _setupStage.value = 4
+                    _isServerRunning.value = true
+                    _isReady.value = true
+                    _setupMessage.value = "Layanan lokal aktif."
+                    appendLog("[0/4] Bridge lokal sudah sehat; bootstrap dilewati.")
+                    return@launch
+                }
+
                 // TAHAP 1: Ekstrak bootstrap-aarch64.zip -> $PREFIX
                 _setupStage.value = 1
                 _setupMessage.value = "Menyiapkan sistem dasar Linux..."
@@ -582,32 +604,20 @@ object LinuxRuntimeManager {
                 ensureNodeAndNpmWrappers(paths)
                 patchShebangs(File(prefix, "bin"), prefix)
 
-                // Pastikan binary ffmpeg tersedia untuk engine rendering video & VO
-                val ffmpegBin = File(prefix, "bin/ffmpeg")
-                if (!ffmpegBin.exists()) {
-                    appendLog("[2/4] Memeriksa ffmpeg: belum terpasang. Mengunduh ffmpeg...")
-                    try {
-                        val installFfmpegCmd = """
-                            cd "$prefix/tmp" &&
-                            apt-get update --allow-insecure-repositories 2>&1 || true;
-                            apt-get install -y --no-install-recommends ffmpeg 2>&1 || apt-get download ffmpeg 2>&1 || true;
-                            for deb in "$prefix/var/cache/apt/archives/"*ffmpeg*.deb "$prefix/tmp/"*ffmpeg*.deb; do
-                                [ -f "${'$'}deb" ] && dpkg-deb -x "${'$'}deb" "$prefix/" 2>&1 || true
-                            done;
-                            chmod 755 "$prefix/bin/ffmpeg" 2>/dev/null || true;
-                            rm -f "$prefix/tmp/"*.deb 2>/dev/null || true
-                        """.trimIndent()
-                        runInPrefix(context, installFfmpegCmd)
-                        if (ffmpegBin.exists()) {
-                            appendLog("[2/4] ffmpeg berhasil dipasang di $prefix/bin/ffmpeg")
-                        } else {
-                            appendLog("[2/4] Peringatan: ffmpeg belum terpasang, proses setup tetap dilanjutkan.")
-                        }
-                    } catch (e: Exception) {
-                        appendLog("[2/4] Peringatan saat memasang ffmpeg: ${e.message}")
-                    }
+                // ffmpeg: HANYA biner statis bawaan APK. Tidak ada apt/dpkg, sehingga
+                // error "dpkg: error opening .../dpkg.cfg.d: Permission denied" hilang total.
+                // Bila aset belum ada, setup TETAP lanjut dan status jujur dilaporkan
+                // di /api/runtime/verify (binaries.ffmpeg.available = false).
+                val ffmpegReady = try {
+                    BootstrapInstaller.installBundledFfmpeg(context)
+                } catch (e: Exception) {
+                    appendLog("[2/4] Peringatan ffmpeg statis: ${e.message}")
+                    false
+                }
+                if (ffmpegReady) {
+                    appendLog("[2/4] ffmpeg statis siap di $prefix/bin/ffmpeg (tanpa apt/dpkg).")
                 } else {
-                    appendLog("[2/4] ffmpeg ($prefix/bin/ffmpeg) terverifikasi dan siap.")
+                    appendLog("[2/4] ffmpeg statis belum tersedia di assets APK; booting tetap lanjut dan status dilaporkan jujur di /api/runtime/verify.")
                 }
 
                 // Pastikan edge-tts terpasang untuk fitur TTS AI
@@ -1043,6 +1053,8 @@ object LinuxRuntimeManager {
         isIntentionalShutdown = false
 
         val paths = BootstrapInstaller.getPaths(ctx)
+        // Bersihkan sisa proses zombie/macet dari crash sebelumnya sebelum start baru.
+        killStaleProcesses(includeFfmpeg = false)
         startBackgroundNodeServers(ctx, paths)
 
         // 3. Polling health hingga 15 kali (~4.5 detik)
@@ -1073,9 +1085,163 @@ object LinuxRuntimeManager {
         }
     }
 
+    /**
+     * HENTIKAN dari notifikasi: bridge, proses Python/agen, dan render FFmpeg
+     * dimatikan bersih, lalu UI menampilkan banner (bukan Force Close).
+     */
+    fun stopEverything(context: Context? = null) {
+        try {
+            isIntentionalShutdown = true
+            shutdownServerCleanly()
+            killStaleProcesses(includeFfmpeg = true)
+            _isServerRunning.value = false
+            _isReady.value = true
+            _isServiceStopped.value = true
+            _oauthWaiting.value = false
+            _oauthUrl.value = ""
+            _setupMessage.value = "Layanan lokal berhenti."
+            appendLog("[runtime] HENTIKAN: bridge, proses agen, dan render dihentikan.")
+            StudioForegroundService.updateStatus(context ?: appContext, "Layanan lokal berhenti")
+        } catch (e: Exception) {
+            appendLog("[runtime] Gagal menghentikan layanan: ${e.message}")
+        }
+    }
+
+    /** Nyalakan Ulang dari banner UI. */
+    fun restartService(context: Context) {
+        setApplicationContext(context)
+        _isServiceStopped.value = false
+        _setupMessage.value = "Menyalakan layanan lokal..."
+        scope.launch {
+            try {
+                ensureServerRunning(context)
+                StudioForegroundService.updateStatus(applicationContextOrNull(), "Layanan lokal aktif")
+            } catch (e: Exception) {
+                appendLog("[runtime] Gagal menyalakan ulang: ${e.message}")
+            }
+        }
+    }
+
+    private fun applicationContextOrNull(): Context? = appContext
+
+    fun updateNotificationStatus(text: String) {
+        try {
+            StudioForegroundService.updateStatus(appContext, text)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Dipanggil MainActivity saat aplikasi dibuka: cek /health cepat (<1 detik).
+     * Bila sehat, langsung masuk layar utama tanpa bootstrap ulang.
+     */
+    fun fastStart(context: Context) {
+        setApplicationContext(context)
+        if (_isReady.value) return
+        scope.launch {
+            try {
+                if (_isServiceStopped.value) {
+                    _isReady.value = true
+                    return@launch
+                }
+                if (quickHealthProbe()) {
+                    _setupStage.value = 4
+                    _isServerRunning.value = true
+                    _isReady.value = true
+                    _setupMessage.value = "Layanan lokal aktif."
+                    appendLog("[runtime] Bridge sehat; masuk layar utama tanpa bootstrap.")
+                    return@launch
+                }
+            } catch (_: Exception) {}
+            startSetup(context)
+        }
+    }
+
+    /** Probe /health dengan batas 1200 ms agar tidak pernah menahan layar. */
+    private fun quickHealthProbe(): Boolean {
+        return try {
+            val conn = (URL("$BRIDGE_BASE_URL/health").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 1200
+                readTimeout = 1200
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) return false
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(text)
+                val ok = obj.optString("status") == "ok"
+                if (ok) {
+                    _isServerRunning.value = true
+                    _isLoggedIn.value = obj.optBoolean("authenticated", false) || obj.optBoolean("logged_in", false)
+                }
+                ok
+            } finally {
+                try { conn.disconnect() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun processCmdline(pid: Int): String {
+        return try {
+            File("/proc/$pid/cmdline").readBytes().toString(Charsets.UTF_8)
+                .replace('\u0000', ' ').trim()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Bersihkan proses lama yang macet/zombie (bridge, proxy, python agen, PTY,
+     * bahkan render ffmpeg) sebelum start baru. Hanya proses milik UID aplikasi.
+     */
+    private fun killStaleProcesses(includeFfmpeg: Boolean) {
+        val selfPid = android.os.Process.myPid()
+        val patterns = mutableListOf(
+            "studio-bridge.js",
+            "proxy.js",
+            "engine.operator",
+            "engine.studio_cli",
+            "engine/media_fetcher",
+            "pty-bridge.py",
+            "antigravity",
+        )
+        if (includeFfmpeg) patterns.add("ffmpeg")
+        try {
+            File("/proc").listFiles()?.forEach { entry ->
+                val pid = entry.name.toIntOrNull() ?: return@forEach
+                if (pid <= 1 || pid == selfPid) return@forEach
+                val cmd = processCmdline(pid)
+                if (cmd.isEmpty()) return@forEach
+                if (patterns.any { cmd.contains(it) }) {
+                    try {
+                        Os.kill(pid, OsConstants.SIGKILL)
+                        appendLog("[runtime] Proses lama dibersihkan: pid=$pid ($cmd)")
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * OAuth Antigravity lewat PTY. Timeout Android 95 detik (CLI menunggu 60
+     * detik + bridge 90 detik), jadi kode yang ditempel tidak pernah diputus
+     * terlalu cepat.
+     */
     fun startOAuthLogin(): JSONObject {
         return try {
-            httpRequest("POST", "/auth/start", "{}", timeoutMs = 25000)
+            val res = httpRequest("POST", "/auth/start", "{}", timeoutMs = OAUTH_TIMEOUT_MS)
+            val ok = res.optString("status") == "ok"
+            if (ok) {
+                _oauthUrl.value = res.optString("auth_url")
+                _oauthWaiting.value = true
+            } else if (res.optString("status") == "already_authenticated") {
+                _oauthWaiting.value = false
+                _oauthUrl.value = ""
+                refreshHealth()
+            }
+            res
         } catch (e: Exception) {
             JSONObject().apply {
                 put("status", "error")
@@ -1087,13 +1253,32 @@ object LinuxRuntimeManager {
     fun submitAuthCode(code: String): JSONObject {
         return try {
             val body = JSONObject().apply { put("code", code.trim()) }.toString()
-            val res = httpRequest("POST", "/auth/code", body, timeoutMs = 30000)
+            val res = httpRequest("POST", "/auth/code", body, timeoutMs = OAUTH_TIMEOUT_MS)
+            val ok = res.optBoolean("authenticated", false) || res.optString("status") == "ok"
+            if (ok) {
+                _oauthWaiting.value = false
+                _oauthUrl.value = ""
+            }
             refreshHealth()
             res
         } catch (e: Exception) {
             JSONObject().apply {
                 put("status", "error")
                 put("error", e.message ?: "Gagal mengirim kode autentikasi")
+            }
+        }
+    }
+
+    /** Batalkan proses login PTY tanpa memindahkan layar ke mana pun. */
+    fun cancelOAuthLogin(): JSONObject {
+        _oauthWaiting.value = false
+        _oauthUrl.value = ""
+        return try {
+            httpRequest("POST", "/auth/cancel", "{}", timeoutMs = 15000)
+        } catch (e: Exception) {
+            JSONObject().apply {
+                put("status", "error")
+                put("error", e.message ?: "Gagal membatalkan login")
             }
         }
     }

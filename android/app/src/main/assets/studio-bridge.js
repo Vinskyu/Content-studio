@@ -54,6 +54,53 @@ try {
 }
 
 let activeChatProc = null;
+
+// ── Registry proses latar belakang per (workspace, project) ──────────────────
+// Dipakai /api/run/status agar Android bisa menyambung kembali ke proses yang
+// masih berjalan setelah layar chat ditutup, tanpa balasan nyasar ke Project lain.
+const activeRuns = new Map();
+
+function runKeyFor(workspace, project) {
+  return `${String(workspace || '').trim()}::${String(project || '').trim()}`;
+}
+
+function registerRun(key, info) {
+  if (!key) return;
+  activeRuns.set(key, {
+    key,
+    workspace: String((info && info.workspace) || ''),
+    project: String((info && info.project) || ''),
+    label: String((info && info.label) || ''),
+    status: String((info && info.status) || 'running'),
+    started_at: Date.now(),
+  });
+}
+
+function updateRunStatus(key, status) {
+  const run = activeRuns.get(key);
+  if (run) run.status = String(status || 'running');
+}
+
+function clearRun(key) {
+  if (key) activeRuns.delete(key);
+}
+
+function listActiveRuns(workspace, project) {
+  const ws = String(workspace || '').trim();
+  const proj = String(project || '').trim();
+  const now = Date.now();
+  const runs = [];
+  for (const run of activeRuns.values()) {
+    if (ws && run.workspace !== ws) continue;
+    if (proj && run.project !== proj) continue;
+    runs.push({
+      ...run,
+      active: true,
+      elapsed_ms: Math.max(0, now - run.started_at),
+    });
+  }
+  return runs;
+}
 let activeAuthProc = null;
 const renderJobs = new Map();
 let lastAuthError = null;
@@ -1855,10 +1902,10 @@ function handleAuthStart(res) {
         try { proc.kill('SIGTERM'); } catch (_) {}
         activeAuthProc = null;
       }
-      lastAuthError = 'Timeout 15 detik: URL login OAuth tidak ditemukan dari Antigravity CLI.';
+      lastAuthError = 'Timeout 90 detik: URL login OAuth tidak ditemukan dari Antigravity CLI.';
       sendJson(res, 500, { status: 'error', error: lastAuthError });
     }
-  }, 15000);
+  }, 90000);
 
   proc.on('close', (code) => {
     clearTimeout(authTimeout);
@@ -1951,10 +1998,10 @@ async function handleAuthCode(req, res) {
         try { proc.kill('SIGTERM'); } catch (_) {}
         activeAuthProc = null;
       }
-      lastAuthError = 'Konfirmasi kode autentikasi timed out (25 detik).';
+      lastAuthError = 'Konfirmasi kode autentikasi timed out (90 detik).';
       sendJson(res, 400, { status: 'error', error: lastAuthError });
     }
-  }, 25000);
+  }, 90000);
 
   const cleanupListeners = () => {
     clearTimeout(timeoutTimer);
@@ -2736,6 +2783,13 @@ async function handleHubChat(req, res, body, userMsg) {
     env: studioPythonEnv(),
   });
   activeChatProc = proc;
+  const hubRunKey = runKeyFor(activeWorkspace, reqProject);
+  registerRun(hubRunKey, {
+    workspace: activeWorkspace,
+    project: reqProject,
+    label: reqProject || activeWorkspace || 'Beranda',
+    status: 'running',
+  });
 
   const CHAT_PROCESS_TIMEOUT_MS = 900000;
   let watchdog = setTimeout(() => {
@@ -2808,6 +2862,7 @@ async function handleHubChat(req, res, body, userMsg) {
   function cleanup() {
     stopTimers();
     if (activeChatProc === proc) activeChatProc = null;
+    clearRun(hubRunKey);
   }
   const onClose = () => {
     stopTimers();
@@ -2815,6 +2870,7 @@ async function handleHubChat(req, res, body, userMsg) {
       try { proc.kill('SIGTERM'); } catch (_) {}
       activeChatProc = null;
     }
+    clearRun(hubRunKey);
   };
   req.once('close', onClose);
   res.once('close', onClose);
@@ -3052,6 +3108,14 @@ async function handleChat(req, res) {
     cwd: workingDir,
   });
   activeChatProc = proc;
+  const legacyProject = body.project ? path.basename(String(body.project).trim()) : '';
+  const legacyRunKey = runKeyFor(reqWs, legacyProject);
+  registerRun(legacyRunKey, {
+    workspace: reqWs,
+    project: legacyProject,
+    label: legacyProject || reqWs || 'Beranda',
+    status: 'running',
+  });
 
   chatWatchdogTimer = setTimeout(() => {
     if (activeChatProc === proc) {
@@ -3241,6 +3305,7 @@ async function handleChat(req, res) {
       killProcessSafely(proc);
       activeChatProc = null;
     }
+    clearRun(legacyRunKey);
   };
   req.once('close', onClientClose);
   res.once('close', onClientClose);
@@ -3248,6 +3313,7 @@ async function handleChat(req, res) {
   proc.on('exit', (code) => {
     stopChatTimers();
     if (activeChatProc === proc) activeChatProc = null;
+    clearRun(legacyRunKey);
     if (stdoutBuffer) {
       handleStdoutLine(stdoutBuffer);
       stdoutBuffer = '';
@@ -3568,6 +3634,15 @@ const server = http.createServer(async (req, res) => {
   // ── Auth Endpoints ────────────────────────────────────────────────────────
   if (req.method === 'POST' && pathname === '/auth/start') {
     return handleAuthStart(res);
+  }
+
+  if (req.method === 'POST' && pathname === '/auth/cancel') {
+    if (activeAuthProc) {
+      try { activeAuthProc.kill('SIGTERM'); } catch (_) {}
+      activeAuthProc = null;
+    }
+    lastAuthError = null;
+    return sendJson(res, 200, { status: 'ok', cancelled: true });
   }
 
   if (req.method === 'POST' && pathname === '/auth/code') {
@@ -4346,7 +4421,10 @@ const server = http.createServer(async (req, res) => {
     try { body = await readJsonBody(req); } catch (_) {}
     const scope = String(body.scope || body.workspace || wsParam() || 'default').trim() || 'default';
     const flag = await runAnchorCli(['--action', 'stop', '--workspace', scope]);
-    if (activeChatProc) {
+    // Hanya hentikan proses milik scope ini; run Project lain tidak boleh ikut mati.
+    const scopedRuns = scope === 'all' ? [...activeRuns.values()] : listActiveRuns(scope, '');
+    const shouldKill = scope === 'all' || scopedRuns.length > 0 || activeRuns.size === 0;
+    if (shouldKill && activeChatProc) {
       try {
         const p = activeChatProc;
         p.kill('SIGTERM');
@@ -4355,12 +4433,37 @@ const server = http.createServer(async (req, res) => {
       } catch (_) {}
       activeChatProc = null;
     }
-    return sendJson(res, 200, { status: 'ok', stopped: true, scope, flag });
+    for (const run of scopedRuns) clearRun(run.key);
+    return sendJson(res, 200, { status: 'ok', stopped: true, scope, killed_process: shouldKill, flag });
   }
 
   if (req.method === 'GET' && pathname === '/api/run/stop') {
     const scope = String(urlObj.searchParams.get('scope') || urlObj.searchParams.get('workspace') || 'default').trim() || 'default';
     return sendJson(res, 200, await runAnchorCli(['--action', 'stop-status', '--workspace', scope]));
+  }
+
+  // Status proses latar belakang per (workspace, project): dipakai Android untuk
+  // menyambung kembali ke progres yang masih berjalan tanpa balasan nyasar.
+  if (req.method === 'GET' && pathname === '/api/run/status') {
+    const ws = String(urlObj.searchParams.get('workspace') || '').trim();
+    const project = String(urlObj.searchParams.get('project') || '').trim();
+    const scope = String(urlObj.searchParams.get('scope') || ws || 'default').trim() || 'default';
+    let stopFlag = {};
+    try {
+      stopFlag = await runAnchorCli(['--action', 'stop-status', '--workspace', scope], 15000);
+    } catch (_) {
+      stopFlag = { status: 'error', error: 'stop-status tidak tersedia' };
+    }
+    const runs = listActiveRuns(ws, project);
+    return sendJson(res, 200, {
+      status: 'ok',
+      running: runs.length > 0,
+      state: runs.length > 0 ? 'running' : 'stopped',
+      workspace: ws,
+      project: project,
+      runs,
+      stop_flag: stopFlag,
+    });
   }
 
   if (req.method === 'POST' && pathname === '/api/run/resume') {

@@ -93,6 +93,10 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("io.coil-kt:coil-compose:2.6.0")
+
+    // Tes JVM nyata (bukan NO-SOURCE): parsing bridge/chat/error & run status.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20231013")
 }
 
 tasks.register<Exec>("syncStudioCore") {

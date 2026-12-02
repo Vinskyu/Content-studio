@@ -500,6 +500,10 @@ object ChatController {
         val activeProvider = _hubProvider.value
         val activeModel = _hubModel.value
         val activeEffort = _hubEffort.value
+        // Notifikasi jujur: tampilkan Project yang sedang diproses.
+        LinuxRuntimeManager.updateNotificationStatus(
+            "Sedang memproses: ${workspace.ifBlank { "Beranda" }}"
+        )
         val startMs = System.currentTimeMillis()
         _thinkingStartTimeMs.value = startMs
         _thinkingSteps.value = emptyList()
@@ -534,6 +538,7 @@ object ChatController {
                 _liveStatus.value = ""
                 _thinkingStartTimeMs.value = null
                 _thinkingEntries.value = emptyList()
+                LinuxRuntimeManager.updateNotificationStatus("Layanan lokal aktif")
                 val currentList = _messages.value.toMutableList()
                 val idx = currentList.indexOfLast { it.id == assistantId }
                 if (idx != -1) {
@@ -651,6 +656,7 @@ object ChatController {
                     _liveStatus.value = ""
                     _thinkingStartTimeMs.value = null
                     _thinkingEntries.value = emptyList()
+                    LinuxRuntimeManager.updateNotificationStatus("Layanan lokal aktif")
                     refreshSessions()
                 },
                 onError = { err ->
@@ -675,6 +681,7 @@ object ChatController {
                     _liveStatus.value = ""
                     _thinkingStartTimeMs.value = null
                     _thinkingEntries.value = emptyList()
+                    LinuxRuntimeManager.updateNotificationStatus("Layanan lokal aktif")
                     refreshSessions()
                 }
             )

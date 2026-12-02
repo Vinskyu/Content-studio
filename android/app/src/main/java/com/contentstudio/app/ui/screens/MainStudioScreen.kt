@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,9 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.contentstudio.app.runtime.LinuxRuntimeManager
 import com.contentstudio.app.ui.theme.StudioBg
 import com.contentstudio.app.ui.theme.StudioBorder
 import com.contentstudio.app.ui.theme.StudioRadiusSmall
@@ -67,13 +72,18 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
 
     var activeTab by remember { mutableStateOf(StudioTab.BERANDA) }
     var openProject by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val isServiceStopped by LinuxRuntimeManager.isServiceStopped.collectAsState()
 
-    val isImeVisible = WindowInsets.isImeVisible
-    // Bottom nav terkunci di dasar layar dan sembunyi saat keyboard terbuka.
+    // Bottom nav hanya sembunyi bila IME benar-benar terbuka (tinggi > 0)
+    // atau saat berada di layar chat penuh. Selain itu selalu terkunci di dasar.
+    val density = LocalDensity.current
+    val imeHeightPx = WindowInsets.ime.getBottom(density)
+    val isImeVisible = WindowInsets.isImeVisible || imeHeightPx > 0
     val showBottomNav = openProject == null && !isImeVisible
 
     var lastBackPressMs by remember { mutableStateOf(0L) }
 
+    // Hierarki Back berjenjang: chat penuh -> tab utama -> Beranda -> 2x keluar.
     BackHandler {
         when {
             openProject != null -> openProject = null
@@ -95,6 +105,37 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(StudioBg)
     ) {
+        // Banner datar + Nyalakan Ulang setelah HENTIKAN dari notifikasi.
+        if (isServiceStopped) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(StudioSurfaceElevated)
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Layanan lokal berhenti",
+                    fontSize = 12.sp,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                FlatButton(
+                    text = "Nyalakan Ulang",
+                    primary = true,
+                    onClick = { LinuxRuntimeManager.restartService(context) }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(StudioBorder)
+            )
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)

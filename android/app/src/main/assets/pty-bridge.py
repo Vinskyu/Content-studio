@@ -54,6 +54,10 @@ def main():
         data = os.read(sys.stdin.fileno(), 1024)
         if data:
           os.write(master, data)
+        else:
+          # EOF pada stdin: jangan busy-loop; hentikan siklus input dan
+          # biarkan proses CLI menyelesaikan outputnya sendiri.
+          break
       except OSError:
         pass
 

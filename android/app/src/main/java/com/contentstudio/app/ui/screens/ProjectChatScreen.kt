@@ -29,8 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.contentstudio.app.runtime.ProjectChatStore
+import com.contentstudio.app.runtime.RunRegistry
 import com.contentstudio.app.runtime.StudioApi
 import com.contentstudio.app.ui.theme.StudioBg
 import com.contentstudio.app.ui.theme.StudioBorder
@@ -59,6 +61,7 @@ import com.contentstudio.app.ui.theme.TextMuted
 import com.contentstudio.app.ui.theme.TextPrimary
 import com.contentstudio.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -68,7 +71,9 @@ import org.json.JSONObject
  * LAYAR CHAT PROJECT TERISOLASI.
  *
  * Memuat dan menyimpan chat HANYA lewat /api/workspace/chat milik Project aktif.
- * Tidak ada riwayat Beranda maupun Project lain yang dibaca.
+ * State-nya hidup di [ProjectChatStore] per (workspace, project), sehingga agen
+ * tetap bekerja saat layar ditutup dan progres tersambung lagi saat dibuka —
+ * tanpa balasan nyasar ke Project lain.
  */
 @Composable
 fun ProjectChatScreen(
@@ -81,14 +86,17 @@ fun ProjectChatScreen(
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
 
-    var messages = remember { mutableStateListOf<UiMessage>() }
+    val store by ProjectChatStore.states.collectAsState()
+    val chat = store[ProjectChatStore.keyOf(workspace, project)] ?: ProjectChatStore.ChatState()
+    val messages = chat.messages
+    val isBusy = chat.busy
+    val liveStatus = chat.liveStatus
+    val note = chat.note
+    val noteIsError = chat.noteIsError
+    val sensitiveToken = chat.sensitiveToken
+
     var draft by remember { mutableStateOf("") }
-    var isBusy by remember { mutableStateOf(false) }
-    var liveStatus by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var noteIsError by remember { mutableStateOf(false) }
-    var sensitiveToken by remember { mutableStateOf("") }
-    var streamHandle by remember { mutableStateOf<StudioApi.StreamHandle?>(null) }
+    var streamAssistantIndex by remember { mutableStateOf(-1) }
     var showPublishKit by remember { mutableStateOf(false) }
     var kitTitle by remember { mutableStateOf("") }
     var kitDescription by remember { mutableStateOf("") }
@@ -99,15 +107,17 @@ fun ProjectChatScreen(
     fun loadChat() {
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                StudioApi.getJson(
-                    StudioApi.url(
-                        "/api/workspace/chat",
-                        "workspace" to workspace,
-                        "project" to project
+                runCatching {
+                    StudioApi.getJson(
+                        StudioApi.url(
+                            "/api/workspace/chat",
+                            "workspace" to workspace,
+                            "project" to project
+                        )
                     )
-                )
+                }.getOrNull()
             }
-            val arr = res.optJSONArray("messages") ?: JSONArray()
+            val arr = res?.optJSONArray("messages") ?: JSONArray()
             val loaded = mutableListOf<UiMessage>()
             for (i in 0 until arr.length()) {
                 val m = arr.optJSONObject(i) ?: continue
@@ -121,112 +131,185 @@ fun ProjectChatScreen(
                     )
                 )
             }
-            messages.clear()
-            messages.addAll(loaded)
+            ProjectChatStore.update(workspace, project) {
+                it.copy(messages = loaded, modelLabel = "")
+            }
         }
     }
 
     fun loadKit() {
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                StudioApi.getJson(
-                    StudioApi.url(
-                        "/api/workspace/publish-kit",
-                        "workspace" to workspace,
-                        "project" to project
+                runCatching {
+                    StudioApi.getJson(
+                        StudioApi.url(
+                            "/api/workspace/publish-kit",
+                            "workspace" to workspace,
+                            "project" to project
+                        )
                     )
-                )
+                }.getOrNull()
             }
-            val kit = res.optJSONObject("publish_kit") ?: JSONObject()
+            val kit = res?.optJSONObject("publish_kit") ?: JSONObject()
             kitTitle = kit.optString("title")
             kitDescription = kit.optString("description")
             kitTags = kit.optString("tags")
         }
     }
 
-    LaunchedEffect(workspace, project) {
-        loadChat()
-        loadKit()
-    }
-
-    LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
-        if (messages.isNotEmpty()) {
-            try { listState.animateScrollToItem(messages.size - 1) } catch (_: Exception) {}
-        }
-    }
-
     fun stop() {
-        scope.launch { withContext(Dispatchers.IO) { StudioApi.requestStop(workspace) } }
-        streamHandle?.cancel()
-        streamHandle = null
-        isBusy = false
-        liveStatus = ""
-        note = "Proses dihentikan untuk Project ini."
-        noteIsError = false
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { StudioApi.requestStop(workspace) }
+            }
+        }
+        ProjectChatStore.cancelHandle(workspace, project)
+        ProjectChatStore.update(workspace, project) {
+            it.copy(
+                busy = false,
+                backendRunning = false,
+                liveStatus = "",
+                note = "Proses dihentikan untuk Project ini.",
+                noteIsError = false,
+            )
+        }
     }
 
     fun send() {
         val text = draft.trim()
         if (text.isEmpty() || isBusy) return
         draft = ""
-        note = ""
-        noteIsError = false
-        messages.add(UiMessage("user", text))
-        isBusy = true
-        liveStatus = "Mengirim ke agen"
+        streamAssistantIndex = -1
+        ProjectChatStore.update(workspace, project) { st ->
+            st.copy(
+                messages = st.messages + UiMessage("user", text),
+                busy = true,
+                liveStatus = "Mengirim ke agen",
+                note = "",
+                noteIsError = false,
+            )
+        }
+        streamAssistantIndex = ProjectChatStore.get(workspace, project).messages.lastIndex
 
-        var assistantIndex = -1
-        streamHandle = StudioApi.streamChat(
-            message = text,
-            workspace = workspace,
-            project = project,
-            onDelta = { delta ->
-                if (assistantIndex < 0) {
-                    messages.add(UiMessage("assistant", delta))
-                    assistantIndex = messages.size - 1
-                } else {
-                    val cur = messages[assistantIndex]
-                    messages[assistantIndex] = cur.copy(content = cur.content + delta)
+        try {
+            val handle = StudioApi.streamChat(
+                message = text,
+                workspace = workspace,
+                project = project,
+                onDelta = { delta ->
+                    if (delta.isNotEmpty()) {
+                        ProjectChatStore.update(workspace, project) { st ->
+                            val list = st.messages.toMutableList()
+                            val idx = if (streamAssistantIndex in list.indices) {
+                                streamAssistantIndex
+                            } else {
+                                list.indexOfLast { it.role == "assistant" }
+                            }
+                            if (idx >= 0) {
+                                list[idx] = list[idx].copy(content = list[idx].content + delta)
+                            } else {
+                                list.add(UiMessage("assistant", delta))
+                                streamAssistantIndex = list.lastIndex
+                            }
+                            st.copy(messages = list)
+                        }
+                    }
+                },
+                onStatus = { st ->
+                    ProjectChatStore.update(workspace, project) { it.copy(liveStatus = st) }
+                },
+                onMeta = { meta ->
+                    val label = meta.optString("modelLabel").ifBlank {
+                        meta.optString("model").ifBlank { meta.optString("provider") }
+                    }
+                    val sens = meta.optJSONObject("sensitive")
+                    ProjectChatStore.update(workspace, project) { st ->
+                        st.copy(
+                            modelLabel = label.ifBlank { st.modelLabel },
+                            sensitiveToken = sens?.optString("token").orEmpty().ifBlank { st.sensitiveToken },
+                        )
+                    }
+                },
+                onSensitive = { sens ->
+                    val token = sens.optString("token")
+                    if (token.isNotBlank()) {
+                        ProjectChatStore.update(workspace, project) { it.copy(sensitiveToken = token) }
+                    }
+                },
+                onDone = { full ->
+                    ProjectChatStore.update(workspace, project) {
+                        it.copy(
+                            busy = false,
+                            liveStatus = "",
+                            note = if (full.trim().isEmpty()) {
+                                "Agen tidak mengembalikan jawaban. Periksa Blok Runtime di Pengaturan."
+                            } else {
+                                it.note
+                            },
+                            noteIsError = full.trim().isEmpty(),
+                        )
+                    }
+                    loadChat()
+                },
+                onError = { err ->
+                    streamAssistantIndex = -1
+                    ProjectChatStore.update(workspace, project) {
+                        it.copy(
+                            busy = false,
+                            liveStatus = "",
+                            note = err.ifBlank { "Agen gagal memproses permintaan." },
+                            noteIsError = true,
+                        )
+                    }
                 }
-            },
-            onStatus = { liveStatus = it },
-            onMeta = { meta ->
-                val label = meta.optString("modelLabel").ifBlank {
-                    meta.optString("model").ifBlank { meta.optString("provider") }
-                }
-                if (label.isNotBlank() && assistantIndex >= 0) {
-                    val cur = messages[assistantIndex]
-                    messages[assistantIndex] = cur.copy(modelLabel = label)
-                }
-                val sens = meta.optJSONObject("sensitive")
-                if (sens != null && sens.optString("token").isNotBlank()) {
-                    sensitiveToken = sens.optString("token")
-                }
-            },
-            onSensitive = { sens ->
-                if (sens.optString("token").isNotBlank()) sensitiveToken = sens.optString("token")
-            },
-            onDone = { full ->
-                isBusy = false
-                liveStatus = ""
-                if (full.trim().isEmpty() && assistantIndex >= 0) {
-                    messages.removeAt(assistantIndex)
-                    note = "Agen tidak mengembalikan jawaban. Periksa Blok Runtime di Pengaturan."
-                    noteIsError = true
-                }
-                // Backend adalah sumber kebenaran chat.json Project ini.
-                loadChat()
-            },
-            onError = { err ->
-                isBusy = false
-                liveStatus = ""
-                if (assistantIndex >= 0 && messages[assistantIndex].content.isBlank()) {
-                    messages.removeAt(assistantIndex)
-                }
-                note = err
-                noteIsError = true
+            )
+            ProjectChatStore.attachHandle(workspace, project, handle)
+        } catch (e: Exception) {
+            ProjectChatStore.update(workspace, project) {
+                it.copy(
+                    busy = false,
+                    liveStatus = "",
+                    note = e.message ?: "Gagal menghubungi engine lokal.",
+                    noteIsError = true,
+                )
             }
-        )
+        }
+    }
+
+    LaunchedEffect(workspace, project) {
+        loadChat()
+        loadKit()
+        // Sambungkan kembali ke progres yang masih berjalan di background.
+        while (true) {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    StudioApi.getJson(
+                        StudioApi.url(
+                            "/api/run/status",
+                            "workspace" to workspace,
+                            "project" to project
+                        ),
+                        8000
+                    ).toString()
+                }.getOrNull()
+            }
+            val snapshot = RunRegistry.parseRunStatus(res ?: "", workspace, project)
+            val wasRunning = ProjectChatStore.get(workspace, project).backendRunning
+            ProjectChatStore.update(workspace, project) {
+                it.copy(
+                    backendRunning = snapshot.running,
+                    liveStatus = if (snapshot.running && !it.busy) "Agen masih bekerja di background…" else it.liveStatus,
+                )
+            }
+            if (wasRunning && !snapshot.running) loadChat()
+            delay(2500)
+        }
+    }
+
+    LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
+        if (messages.isNotEmpty()) {
+            try { listState.animateScrollToItem(messages.size - 1) } catch (_: Exception) {}
+        }
     }
 
     Column(
@@ -334,7 +417,9 @@ fun ProjectChatScreen(
             }
             if (sensitiveToken.isNotBlank()) {
                 item {
-                    SensitiveCard(token = sensitiveToken, onResolved = { sensitiveToken = "" })
+                    SensitiveCard(token = sensitiveToken, onResolved = {
+                        ProjectChatStore.update(workspace, project) { it.copy(sensitiveToken = "") }
+                    })
                 }
             }
             item { Box(modifier = Modifier.size(6.dp)) }

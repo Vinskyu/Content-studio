@@ -42,12 +42,24 @@ class RuntimeLifecycleService : Service() {
                 nm?.createNotificationChannel(channel)
             }
 
+            val stopIntent = Intent(this, StudioForegroundService::class.java).apply {
+                action = StudioForegroundService.ACTION_STOP
+            }
+            val stopPending = android.app.PendingIntent.getService(
+                this,
+                2,
+                stopIntent,
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
             val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Content Studio Engine")
-                .setContentText("Local engine active")
+                .setContentTitle("Content Studio")
+                .setContentText(StudioForegroundService.statusText)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)
                 .setSilent(true)
+                .setOnlyAlertOnce(true)
+                .addAction(0, "HENTIKAN", stopPending)
                 .build()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

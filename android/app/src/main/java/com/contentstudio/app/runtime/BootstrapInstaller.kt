@@ -14,6 +14,10 @@ import java.util.zip.ZipInputStream
  * Mengekstrak arsip Termux bootstrap dari assets APK ke direktori data privat aplikasi,
  * membangun symlink dari SYMLINKS.txt, dan menyesuaikan konfigurasi apt/dpkg.
  * Diadaptasi dari implementasi MIT AnyClaw BootstrapInstaller.kt.
+ *
+ * CATATAN: TIDAK ADA pemanggilan apt/dpkg untuk ffmpeg. ffmpeg dipasang dari
+ * biner statis ARM64 bawaan APK (assets/ffmpeg*), sehingga booting tidak pernah
+ * gagal karena dpkg.cfg.d tidak bisa dibuka.
  */
 object BootstrapInstaller {
 
@@ -39,6 +43,46 @@ object BootstrapInstaller {
     fun isBootstrapInstalled(context: Context): Boolean {
         val paths = getPaths(context)
         return File(paths.prefixDir).isDirectory && File(paths.prefixDir, "bin/sh").exists()
+    }
+
+    // ── ffmpeg statis bawaan APK (tanpa apt/dpkg) ─────────────────────────
+    private val BUNDLED_FFMPEG_ASSETS = listOf("ffmpeg-aarch64", "ffmpeg", "bin/ffmpeg")
+
+    /** Nama aset ffmpeg statis yang benar-benar ada di APK, atau null. */
+    fun bundledFfmpegAsset(context: Context): String? {
+        return try {
+            val names = context.assets.list("")?.toSet() ?: emptySet()
+            BUNDLED_FFMPEG_ASSETS.firstOrNull { names.contains(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Salin biner ffmpeg statis ARM64 dari assets ke $PREFIX/bin/ffmpeg + chmod +x.
+     * Tidak pernah memblokir start studio-bridge: hasil false hanya dilaporkan
+     * apa adanya di /api/runtime/verify.
+     */
+    fun installBundledFfmpeg(context: Context): Boolean {
+        val paths = getPaths(context)
+        val target = File(paths.prefixDir, "bin/ffmpeg")
+        if (target.exists() && target.length() > 0L) {
+            try { Os.chmod(target.absolutePath, 0b111_101_101) } catch (_: Exception) {}
+            return true
+        }
+        val asset = bundledFfmpegAsset(context) ?: return false
+        return try {
+            target.parentFile?.mkdirs()
+            context.assets.open(asset).use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+            }
+            Os.chmod(target.absolutePath, 0b111_101_101)
+            Log.i(TAG, "ffmpeg statis dipasang dari assets/$asset")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal memasang ffmpeg statis: ${e.message}")
+            false
+        }
     }
 
     // ── Gate Instalasi Baru vs Update Aman Data ────────────────────────────

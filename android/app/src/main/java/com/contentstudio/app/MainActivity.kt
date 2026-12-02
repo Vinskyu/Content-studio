@@ -34,7 +34,8 @@ class MainActivity : ComponentActivity() {
 
         requestNotificationPermissionIfNeeded()
         startRuntimeService()
-        LinuxRuntimeManager.startSetup(applicationContext)
+        // Jalur cepat: bila /health sudah sehat, layar utama tampil <1 detik.
+        LinuxRuntimeManager.fastStart(applicationContext)
 
         setContent {
             ContentStudioTheme {
@@ -58,22 +59,30 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (LinuxRuntimeManager.isReady.value) {
-            Thread {
-                LinuxRuntimeManager.ensureServerRunning(applicationContext)
-            }.start()
+        // Jangan menyalakan ulang bila user sengaja menekan HENTIKAN.
+        if (LinuxRuntimeManager.isReady.value && !LinuxRuntimeManager.isServiceStopped.value) {
+            try {
+                Thread {
+                    runCatching { LinuxRuntimeManager.ensureServerRunning(applicationContext) }
+                }.start()
+            } catch (_: Exception) {}
         }
     }
 
     private fun startRuntimeService() {
-        val intent = Intent(this, StudioForegroundService::class.java)
-        val lifecycleIntent = Intent(this, com.contentstudio.app.runtime.RuntimeLifecycleService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-            startForegroundService(lifecycleIntent)
-        } else {
-            startService(intent)
-            startService(lifecycleIntent)
+        try {
+            val intent = Intent(this, StudioForegroundService::class.java)
+            val lifecycleIntent = Intent(this, com.contentstudio.app.runtime.RuntimeLifecycleService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+                startForegroundService(lifecycleIntent)
+            } else {
+                startService(intent)
+                startService(lifecycleIntent)
+            }
+        } catch (e: Exception) {
+            // Jangan pernah Force Close hanya karena FGS ditolak sistem.
+            android.util.Log.w("MainActivity", "Gagal memulai runtime service: ${e.message}")
         }
     }
 

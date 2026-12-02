@@ -160,8 +160,9 @@ object StudioApi {
                         if (!line.startsWith("data:")) continue
                         val payload = line.removePrefix("data:").trim()
                         if (payload.isEmpty()) continue
-                        val obj = try { JSONObject(payload) } catch (_: Exception) { continue }
-                        when (obj.optString("type")) {
+                        val event = BridgePayload.parseDataLine(payload) ?: continue
+                        val obj = event.raw
+                        when (event.type) {
                             "delta" -> {
                                 val text = obj.optString("text")
                                 if (text.isNotEmpty()) {
@@ -191,13 +192,6 @@ object StudioApi {
         return StreamHandle(conn, worker)
     }
 
-    private fun runtimeErrorMessage(raw: String, code: Int): String {
-        return try {
-            val obj = JSONObject(raw)
-            obj.optString("error").ifBlank { obj.optString("message") }.ifBlank { "HTTP $code" }
-        } catch (_: Exception) {
-            val clean = raw.trim()
-            if (clean.isEmpty()) "HTTP $code" else clean.take(200)
-        }
-    }
+    private fun runtimeErrorMessage(raw: String, code: Int): String =
+        BridgePayload.errorMessage(raw, code)
 }

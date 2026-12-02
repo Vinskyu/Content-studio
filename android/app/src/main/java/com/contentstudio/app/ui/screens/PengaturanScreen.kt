@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +29,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +43,8 @@ import com.contentstudio.app.runtime.StudioApi
 import com.contentstudio.app.ui.components.StudioModelPickerSheet
 import com.contentstudio.app.ui.theme.StudioBg
 import com.contentstudio.app.ui.theme.StudioBorder
+import com.contentstudio.app.ui.theme.StudioPrimary
+import com.contentstudio.app.ui.theme.StudioPrimaryText
 import com.contentstudio.app.ui.theme.StudioRadius
 import com.contentstudio.app.ui.theme.StudioSage
 import com.contentstudio.app.ui.theme.StudioSurface
@@ -67,6 +75,68 @@ fun PengaturanScreen(modifier: Modifier = Modifier) {
     val isServerRunning by LinuxRuntimeManager.isServerRunning.collectAsState()
     val setupMessage by LinuxRuntimeManager.setupMessage.collectAsState()
     val setupStage by LinuxRuntimeManager.setupStage.collectAsState()
+    val oauthWaiting by LinuxRuntimeManager.oauthWaiting.collectAsState()
+    val oauthUrl by LinuxRuntimeManager.oauthUrl.collectAsState()
+
+    val clipboard = LocalClipboardManager.current
+    var authCode by remember { mutableStateOf("") }
+    var oauthBusy by remember { mutableStateOf(false) }
+    var oauthNote by remember { mutableStateOf("") }
+
+    fun openOauthUrl(url: String) {
+        if (url.isBlank()) return
+        try {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(url)
+            ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            oauthNote = "Gagal membuka browser: ${e.message}"
+        }
+    }
+
+    fun startOauth() {
+        if (oauthBusy) return
+        oauthBusy = true
+        oauthNote = "Menyiapkan tautan login Antigravity…"
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { LinuxRuntimeManager.startOAuthLogin() }
+            oauthBusy = false
+            val status = res.optString("status")
+            oauthNote = when {
+                status == "ok" && res.optString("auth_url").isNotBlank() ->
+                    "Menunggu login. Selesaikan di browser lalu tempel kode otorisasi di bawah."
+                status == "already_authenticated" -> "Sesi login sudah aktif."
+                else -> res.optString("error").ifBlank { "Gagal memulai OAuth." }
+            }
+        }
+    }
+
+    fun submitCode() {
+        val code = authCode.trim()
+        if (code.isEmpty() || oauthBusy) return
+        oauthBusy = true
+        oauthNote = "Mengirim kode ke PTY Antigravity…"
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { LinuxRuntimeManager.submitAuthCode(code) }
+            oauthBusy = false
+            val ok = res.optBoolean("authenticated", false) || res.optString("status") == "ok"
+            oauthNote = if (ok) {
+                authCode = ""
+                "Login berhasil diverifikasi backend."
+            } else {
+                res.optString("error").ifBlank { "Kode belum terverifikasi." }
+            }
+        }
+    }
+
+    fun cancelOauth() {
+        oauthNote = "Login dibatalkan."
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { LinuxRuntimeManager.cancelOAuthLogin() } }
+        }
+    }
 
     var showProviders by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
@@ -295,6 +365,95 @@ fun PengaturanScreen(modifier: Modifier = Modifier) {
             if (note.isNotBlank()) StatusNote(note)
             if (setupMessage.isNotBlank()) {
                 StatusNote("Tahap setup $setupStage/4 · $setupMessage")
+            }
+            // ── OAuth Antigravity lewat PTY (tetap di layar ini) ─────────────
+            LightCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Login OAuth Antigravity",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = if (oauthWaiting) {
+                            "Menunggu Login... proses PTY tetap hidup di background (maks 90 detik)."
+                        } else {
+                            "Proses login berjalan melalui PTY aktif. Tidak ada perpindahan layar."
+                        },
+                        fontSize = 11.sp,
+                        color = TextMuted,
+                        lineHeight = 15.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlatButton(
+                            text = if (oauthWaiting) "Menunggu Login..." else if (oauthBusy) "Menyiapkan…" else "Login OAuth",
+                            enabled = !oauthBusy,
+                            onClick = { startOauth() }
+                        )
+                        if (oauthWaiting) {
+                            FlatButton(text = "Batalkan", primary = false, onClick = { cancelOauth() })
+                        }
+                    }
+                    if (oauthWaiting) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlatButton(
+                                text = "Buka Browser",
+                                primary = false,
+                                enabled = oauthUrl.isNotBlank(),
+                                onClick = { openOauthUrl(oauthUrl) }
+                            )
+                            FlatButton(
+                                text = "Salin URL",
+                                primary = false,
+                                enabled = oauthUrl.isNotBlank(),
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(oauthUrl))
+                                    oauthNote = "URL login disalin."
+                                }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                                    .background(StudioBg, RoundedCornerShape(StudioRadius))
+                                    .border(0.5.dp, StudioBorder, RoundedCornerShape(StudioRadius))
+                                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                            ) {
+                                if (authCode.isEmpty()) {
+                                    Text("Tempel authorization code…", fontSize = 11.sp, color = TextMuted)
+                                }
+                                BasicTextField(
+                                    value = authCode,
+                                    onValueChange = { authCode = it },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(StudioPrimary),
+                                    textStyle = TextStyle(fontSize = 12.sp, color = TextPrimary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            FlatButton(
+                                text = "Kirim Kode",
+                                enabled = authCode.isNotBlank() && !oauthBusy,
+                                onClick = { submitCode() }
+                            )
+                        }
+                    }
+                    if (oauthNote.isNotBlank()) {
+                        Text(text = oauthNote, fontSize = 11.sp, color = TextSecondary, lineHeight = 15.sp)
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlatButton(text = "Mulai / Restart", onClick = {
