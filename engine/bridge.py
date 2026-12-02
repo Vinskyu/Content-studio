@@ -694,10 +694,11 @@ def proposal_confirm(workspace: str) -> str:
         return _json_out({"status": "error", "message": str(e)})
 
 
-def gallery_list(workspace: str, kind: str = "all", project: str = "", ratio: str = "") -> str:
+def gallery_list(workspace: str, kind: str = "all", project: str = "", ratio: str = "",
+                 media_type: str = "") -> str:
     """Galeri per Workspace: Hasil Jadi vs Bahan Mentah, bebas file sampah."""
     try:
-        return _json_out(_wa().list_gallery(workspace, kind, project, ratio))
+        return _json_out(_wa().list_gallery(workspace, kind, project, ratio, media_type))
     except Exception as e:
         return _json_out({"status": "error", "message": str(e)})
 

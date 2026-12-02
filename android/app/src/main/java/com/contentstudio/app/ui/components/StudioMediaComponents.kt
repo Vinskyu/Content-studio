@@ -45,12 +45,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 
-private val MediaCanvas = Color(0xFF0B0C0E)
-private val MediaSurface = Color(0xFF15171C)
-private val MediaActive = Color(0xFF1E2128)
-private val MediaPrimary = Color(0xFFF2F4F8)
-private val MediaMuted = Color(0xFF8A919E)
-private val MediaDanger = Color(0xFFD96B6B)
+private val MediaCanvas = Color(0xFFFFFFFF)
+private val MediaSurface = Color(0xFFF5F6F8)
+private val MediaActive = Color(0xFFECEEF2)
+private val MediaPrimary = Color(0xFF111318)
+private val MediaMuted = Color(0xFF5A6070)
+private val MediaDanger = Color(0xFFB42318)
 
 private fun mediaCategoryLabel(category: String): String = when (category) {
     "render" -> "RENDER"

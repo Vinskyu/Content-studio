@@ -54,31 +54,39 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// ── Flat Matte Dark Color Palette (V3) ───────────────────────────────────────
-val StudioBg = Color(0xFF0B0C0E)
-val StudioSurface = Color(0xFF14161A)
-val StudioSurfaceElevated = Color(0xFF1D2026)
-val StudioBorder = Color(0xFF262A33)
+// ── CLEAN FLAT LIGHT Palette (V3.7 Tahap 2) ─────────────────────────────────
+// Latar #FFFFFF · permukaan #F5F6F8 · sekunder #ECEEF2 · garis 0.5dp #E2E5EB.
+// Teks #111318 / #5A6070. Aksen tombol utama datar netral gelap (tanpa gradien).
+val StudioBg = Color(0xFFFFFFFF)
+val StudioSurface = Color(0xFFF5F6F8)
+val StudioSurfaceElevated = Color(0xFFECEEF2)
+val StudioBorder = Color(0xFFE2E5EB)
+val StudioDivider = Color(0xFFE2E5EB)
 
-val StudioPrimary = Color(0xFFF2F4F8)
-val StudioPrimaryText = Color(0xFF0B0C0E)
+val StudioPrimary = Color(0xFF111318)
+val StudioPrimaryText = Color(0xFFFFFFFF)
 
-val StudioSecondary = Color(0xFF1D2026)
-val StudioSecondaryText = Color(0xFFF2F4F8)
+val StudioSecondary = Color(0xFFECEEF2)
+val StudioSecondaryText = Color(0xFF111318)
 
-val StudioDangerBg = Color(0xFF2A1417)
-val StudioDangerText = Color(0xFFF87171)
-val StudioDangerRed = Color(0xFFD96B6B)
+val StudioDangerBg = Color(0xFFFDF3F3)
+val StudioDangerText = Color(0xFFB42318)
+val StudioDangerRed = Color(0xFFB42318)
 
-val StudioAccent = Color(0xFF5E81AC)
-val StudioAccentLight = Color(0xFFE6E9EF)
-val StudioSage = Color(0xFF67C28C)
-val StudioBadgeGreenBg = Color(0xFF102619)
-val StudioBadgeGreenText = Color(0xFF4ADE80)
+val StudioAccent = Color(0xFF111318)
+val StudioAccentLight = Color(0xFFECEEF2)
+val StudioSage = Color(0xFF2F6B4F)
+val StudioBadgeGreenBg = Color(0xFFEEF6F1)
+val StudioBadgeGreenText = Color(0xFF2F6B4F)
 
-val TextPrimary = Color(0xFFF2F4F8)
-val TextSecondary = Color(0xFF8A919E)
-val TextMuted = Color(0xFF8A919E)
+val TextPrimary = Color(0xFF111318)
+val TextSecondary = Color(0xFF5A6070)
+val TextMuted = Color(0xFF5A6070)
+
+// Radius konsisten kecil (6–8dp)
+val StudioRadius = 8.dp
+val StudioRadiusSmall = 6.dp
+val StudioHairline = 0.5.dp
 
 // ── Smooth Organic Animation Helpers ────────────────────────────────────────
 

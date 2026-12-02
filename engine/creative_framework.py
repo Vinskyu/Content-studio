@@ -763,6 +763,22 @@ def checkpoint(scope: str = "default") -> None:
         raise StopRequested(f"Proses dihentikan user (scope={scope}).")
 
 
+def _cli_binary_fallback(name: str) -> str:
+    """Cari biner CLI di PREFIX runtime Android bila tidak ada di PATH."""
+    prefix = os.environ.get("PREFIX") or os.environ.get("TERMUX_PREFIX") or ""
+    candidates = []
+    if prefix:
+        candidates.append(os.path.join(prefix, "bin", name))
+    candidates.append(os.path.join(get_root_dir(), "bin", name))
+    for path in candidates:
+        try:
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+        except Exception:
+            continue
+    return ""
+
+
 def verify_runtime(probe_network: bool = False, hosts: Optional[List[Tuple[str, int]]] = None,
                    timeout: float = 2.0) -> Dict[str, Any]:
     """
@@ -770,9 +786,15 @@ def verify_runtime(probe_network: bool = False, hosts: Optional[List[Tuple[str, 
     marker file, koneksi hanya diklaim bila benar-benar diuji.
     """
     binaries = {}
-    for name in ("python3", "ffmpeg", "ffprobe", "node"):
-        path = shutil.which(name)
+    for name in ("python3", "ffmpeg", "ffprobe", "node", "antigravity"):
+        path = shutil.which(name) or _cli_binary_fallback(name)
         binaries[name] = {"available": bool(path), "path": path or ""}
+
+    # Provider CLI: hanya diklaim tersedia bila biner-nya benar-benar ditemukan.
+    provider_cli = {}
+    for name in ("antigravity", "claude", "gemini", "codex"):
+        found = shutil.which(name) or _cli_binary_fallback(name)
+        provider_cli[name] = {"available": bool(found), "path": found or ""}
 
     login = {"authenticated": False, "checked": False, "marker": ""}
     try:
@@ -798,13 +820,15 @@ def verify_runtime(probe_network: bool = False, hosts: Optional[List[Tuple[str, 
         network = {"checked": False, "note": "Koneksi tidak diuji (probe_network=False)."}
 
     cli_ok = binaries["python3"]["available"]
+    agent_ok = cli_ok and binaries["antigravity"]["available"]
     return {
         "status": "ok",
         "binaries": binaries,
+        "provider_cli": provider_cli,
         "login": login,
         "network": network,
         "runtime_ready": cli_ok,
-        "agent_ready": cli_ok,
+        "agent_ready": agent_ok,
         "cli_ready": cli_ok,
         "honest": True,
     }

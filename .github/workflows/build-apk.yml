@@ -193,6 +193,10 @@ jobs:
       - name: Sync studio-core ke assets APK (engine + AGENTS.md, tanpa data user)
         run: sh scripts/sync-studio-core.sh
 
+      - name: Unit Test Android (JVM)
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build Android Debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace

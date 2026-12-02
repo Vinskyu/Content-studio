@@ -65,6 +65,55 @@ class GenericDomainLockTest(IsolatedTest):
         self.assertFalse(res["ok"])
         self.assertEqual(res["checks"]["presentation"], "fail")
 
+    def test_override_narasi_eksplisit_user_lolos(self):
+        self.make_workspace("kanal", anchors=[{
+            "id": "a1", "source_url": "https://x.test/ref", "source_title": "Ref",
+            "transcript": "proses visual", "transcript_mode": "tanpa_narasi",
+            "domain": "seni patung", "mechanics": "tier progresif",
+            "presentation_style": "tanpa_narasi", "confirmed": True,
+        }])
+        res = wa.pre_execution_alignment_check(
+            "Tolong buatkan narasi voiceover penjelasan untuk video ini",
+            "kanal",
+            planned_domain="seni patung",
+            planned_presentation="narasi voiceover penuh",
+        )
+        self.assertTrue(res["ok"], res["violations"])
+        self.assertTrue(res["presentation_override"])
+        self.assertEqual(res["checks"]["presentation"], "pass")
+
+    def test_inisiatif_agen_narasi_tanpa_perintah_user_tetap_ditolak(self):
+        self.make_workspace("kanal", anchors=[{
+            "id": "a1", "source_url": "https://x.test/ref", "source_title": "Ref",
+            "transcript": "proses visual", "transcript_mode": "tanpa_narasi",
+            "domain": "seni patung", "mechanics": "tier progresif",
+            "presentation_style": "tanpa_narasi", "confirmed": True,
+        }])
+        res = wa.pre_execution_alignment_check(
+            "kerjakan seperti referensi",
+            "kanal",
+            planned_domain="seni patung",
+            planned_presentation="narasi voiceover penuh",
+        )
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["checks"]["presentation"], "fail")
+        self.assertFalse(res["presentation_override"])
+
+    def test_workspace_bernarasi_tidak_direm_tanpa_narasi(self):
+        self.make_workspace("kanal", anchors=[{
+            "id": "a2", "source_url": "https://x.test/vo", "source_title": "Ref VO",
+            "transcript": "narasi utuh", "transcript_mode": "narasi",
+            "domain": "edukasi sejarah", "mechanics": "struktur bab",
+            "presentation_style": "narasi voiceover", "confirmed": True,
+        }])
+        res = wa.pre_execution_alignment_check(
+            "lanjutkan episode berikutnya", "kanal",
+            planned_domain="edukasi sejarah",
+            planned_presentation="narasi voiceover",
+        )
+        self.assertTrue(res["ok"], res["violations"])
+        self.assertEqual(res["checks"]["presentation"], "pass")
+
     def test_presentasi_visual_murni_dengan_rencana_visual_lolos(self):
         self.make_workspace("kanal")
         res = wa.pre_execution_alignment_check(

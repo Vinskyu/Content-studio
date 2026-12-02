@@ -835,7 +835,19 @@ def pre_execution_alignment_check(
         checks["mechanics"] = "fail"
 
     locked_presentation = (expected_presentation or "").strip() or anchor_present
-    if locked_presentation and planned_presentation and _presentation_conflict(locked_presentation, planned_presentation):
+    # Rem 'tanpa_narasi' HANYA berlaku bila presentasi terkunci benar-benar
+    # visual-only (bukan Workspace yang memang bernarasi/VO), dan HANYA menolak
+    # inisiatif agen. Permintaan narasi eksplisit dari user selalu menang.
+    visual_only_lock = bool(locked_presentation) and any(
+        h in locked_presentation.lower() for h in _NON_NARRATIVE_HINTS
+    )
+    explicit_narration = user_requests_narration(user_prompt)
+    if (
+        visual_only_lock
+        and planned_presentation
+        and not explicit_narration
+        and _presentation_conflict(locked_presentation, planned_presentation)
+    ):
         violations.append(
             "Presentasi terkunci '%s' (visual murni/tanpa narasi) tapi rencana memaksa narasi/VO."
             % _clean_line(locked_presentation)
@@ -856,6 +868,8 @@ def pre_execution_alignment_check(
         "checks": checks,
         "locked_domain": locked_domain,
         "locked_presentation": locked_presentation,
+        "visual_only_lock": visual_only_lock,
+        "presentation_override": bool(visual_only_lock and explicit_narration),
     }
 
 
@@ -877,6 +891,32 @@ _NARRATIVE_HINTS = (
     "narasi", "narrative", "narration", "voiceover", "voice over", "vo",
     "narator", "commentary", "komentar", "talking head", "bicara",
 )
+
+# Permintaan narasi EKSPLISIT dari user pada prompt aktif (override diizinkan).
+_USER_NARRATION_PATTERNS = (
+    r"\bbuatkan narasi\b", r"\bnarasikan\b", r"\bnarasi\b", r"\bvoice\s?over\b",
+    r"\bvoiceover\b", r"\bvo\b", r"\bdubbing\b", r"\bjelaskan\b", r"\bpenjelasan\b",
+    r"\bbahas\b", r"\bulas\b", r"\bcommentary\b", r"\bnarator\b", r"\bsuara\b",
+    r"\bwith voice\b", r"\bspeaking\b",
+)
+
+# Penyangkalan narasi pada prompt tidak boleh dihitung sebagai permintaan narasi.
+_NEGATED_NARRATION_PATTERNS = (
+    r"tanpa\s+(?:narasi|voice\s?over|vo|suara)",
+    r"no\s+(?:narration|voice\s?over|vo)",
+    r"jangan\s+(?:pakai\s+|pake\s+)?(?:narasi|voice\s?over|vo|suara)",
+)
+
+
+def user_requests_narration(prompt: str) -> bool:
+    """True bila user SECARA EKSPLISIT meminta narasi/VO/penjelasan di prompt aktif."""
+    text = (prompt or "").lower()
+    if not text.strip():
+        return False
+    core = text
+    for pat in _NEGATED_NARRATION_PATTERNS:
+        core = re.sub(pat, " ", core)
+    return any(re.search(pat, core) for pat in _USER_NARRATION_PATTERNS)
 
 
 def _domain_tokens(text: str) -> List[str]:
@@ -999,6 +1039,7 @@ def list_gallery(
     kind: str = "all",      # "all" | "hasil_jadi" | "bahan_mentah"
     project: str = "",
     ratio: str = "",
+    media_type: str = "",  # "" | "video" | "image" | "audio"
 ) -> Dict[str, Any]:
     """
     Endpoint media terpisah per Workspace. Otomatis pisahkan Hasil Jadi vs
@@ -1026,13 +1067,21 @@ def list_gallery(
                 continue
             if project and project.lower() not in rel.lower():
                 continue
-            if ratio and _file_ratio(fn) and _file_ratio(fn).lower() != ratio.lower():
+            ftype = _media_type(fn)
+            if media_type and ftype != media_type.lower():
                 continue
+            f_ratio = _gallery_ratio(ws_dir, full, rel)
+            if ratio:
+                if not f_ratio or f_ratio.lower() != ratio.lower():
+                    continue
             items.append({
                 "path": full,
                 "relative_path": rel,
                 "name": fn,
                 "bucket": bucket,
+                "type": ftype,
+                "ratio": f_ratio,
+                "project": _gallery_project(rel),
                 "size_bytes": os.path.getsize(full),
                 "modified": _mtime_iso(full),
             })
@@ -1071,12 +1120,56 @@ def _gallery_bucket(filename: str, rel: str) -> str:
     return "bahan_mentah"
 
 
-def _file_ratio(filename: str) -> Optional[str]:
-    name = filename.lower()
-    if ".mp4" in name or ".mov" in name or ".webm" in name or ".jpg" in name or ".png" in name or ".webp" in name:
-        # rasio tidak bisa dipastikan tanpa probe; placeholder
-        return None
+_MEDIA_TYPE_EXT = {
+    "video": (".mp4", ".mov", ".webm", ".mkv", ".avi"),
+    "image": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"),
+    "audio": (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"),
+}
+
+
+def _media_type(filename: str) -> str:
+    ext = os.path.splitext(filename)[1].lower()
+    for kind, exts in _MEDIA_TYPE_EXT.items():
+        if ext in exts:
+            return kind
+    return "file"
+
+
+def _gallery_project(rel: str) -> str:
+    """Project pemilik file: sesudah folder 'projects/<nama>/' bila ada."""
+    parts = PathObj(rel).parts
+    for i, p in enumerate(parts):
+        if p.lower() == "projects" and i + 1 < len(parts):
+            return parts[i + 1]
+    return ""
+
+
+def _gallery_ratio(ws_dir: str, full: str, rel: str) -> Optional[str]:
+    """
+    Rasio nyata bila dapat dipastikan: dari nama file (mis. _9x16 / 16-9) atau
+    dari aspect_ratio project.json pemilik file. Tidak dikarang bila tidak ada.
+    """
+    name = os.path.basename(full)
+    m = re.search(r"(\d{1,2})\s*[x:\-]\s*(\d{1,2})", name.lower())
+    if m:
+        return "%s:%s" % (m.group(1), m.group(2))
+    proj = _gallery_project(rel)
+    if proj:
+        try:
+            pj = os.path.join(ws_dir, "projects", proj, "project.json")
+            if os.path.isfile(pj):
+                with open(pj, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                r = str(data.get("aspect_ratio") or "").strip()
+                if r:
+                    return r
+        except Exception:
+            return None
     return None
+
+
+def _file_ratio(filename: str) -> Optional[str]:
+    return _gallery_ratio("", filename, filename)
 
 
 def _mtime_iso(path: str) -> str:

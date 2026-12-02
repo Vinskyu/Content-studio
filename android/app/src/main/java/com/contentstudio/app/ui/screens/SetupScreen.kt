@@ -99,6 +99,8 @@ fun SetupScreen(
             File(paths.prefixDir, "bin/antigravity").exists()
     }
 
+    val installMode = remember { BootstrapInstaller.installMode(context) }
+
     val progressAnim = remember { Animatable(0.05f) }
     val clampedStage = stage.coerceIn(1, 4)
 
@@ -215,10 +217,13 @@ fun SetupScreen(
             }
 
             Text(
-                text = if (isAlreadyInstalled) {
-                    "Menyalakan layanan lokal..."
-                } else {
-                    "Menyiapkan lingkungan Linux lokal, Node.js, Python, dan Antigravity CLI (hanya sekali saat pemasangan pertama)."
+                text = when {
+                    isAlreadyInstalled ->
+                        "Menyalakan layanan lokal. Data Workspace, Library, dan API Key aman."
+                    installMode == BootstrapInstaller.MODE_UPDATE ->
+                        "Memperbarui runtime aplikasi. Data Workspace, Library, dan API Key tidak dihapus atau ditimpa."
+                    else ->
+                        "Menyiapkan lingkungan Linux lokal, Node.js, Python, dan Antigravity CLI (hanya sekali saat pemasangan pertama)."
                 },
                 fontFamily = FontFamily.Default,
                 fontSize = 13.sp,

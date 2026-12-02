@@ -40,9 +40,9 @@ import androidx.compose.ui.unit.sp
 import com.contentstudio.app.ui.theme.TextMuted
 import com.contentstudio.app.ui.theme.TextPrimary
 
-private val MatteSurface = Color(0xFF15171C)
-private val MatteElevated = Color(0xFF1E2128)
-private val MatteDivider = Color(0xFF262A33)
+private val MatteSurface = Color(0xFFF5F6F8)
+private val MatteElevated = Color(0xFFECEEF2)
+private val MatteDivider = Color(0xFFE2E5EB)
 
 @Composable
 fun StudioMarkdownText(

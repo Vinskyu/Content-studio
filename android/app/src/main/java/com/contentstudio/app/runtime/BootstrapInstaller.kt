@@ -41,6 +41,47 @@ object BootstrapInstaller {
         return File(paths.prefixDir).isDirectory && File(paths.prefixDir, "bin/sh").exists()
     }
 
+    // ── Gate Instalasi Baru vs Update Aman Data ────────────────────────────
+    private const val PREFS = "studio_install_state"
+    private const val KEY_BOOTSTRAP_DONE = "bootstrap_done"
+    const val MODE_FRESH = "fresh"
+    const val MODE_UPDATE = "update"
+
+    /** Data user yang WAJIB selamat saat update APK. */
+    fun userDataPaths(context: Context): List<File> {
+        val home = File(getPaths(context).homeDir, "ContentStudio")
+        return listOf(
+            File(home, "workspaces"),
+            File(home, "library"),
+            File(home, "config/providers.json")
+        )
+    }
+
+    fun hasUserData(context: Context): Boolean {
+        return userDataPaths(context).any { it.exists() }
+    }
+
+    /**
+     * "fresh" = instalasi bersih pertama (setup runtime awal).
+     * "update" = APK diperbarui / data user sudah ada → data dilindungi.
+     */
+    fun installMode(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val completed = prefs.getBoolean(KEY_BOOTSTRAP_DONE, false)
+        return if (completed || hasUserData(context) || isBootstrapInstalled(context)) {
+            MODE_UPDATE
+        } else {
+            MODE_FRESH
+        }
+    }
+
+    fun markInstallComplete(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BOOTSTRAP_DONE, true)
+            .apply()
+    }
+
     fun install(
         context: Context,
         onProgress: (String) -> Unit = {},
@@ -48,10 +89,14 @@ object BootstrapInstaller {
         val paths = getPaths(context)
         val prefixFile = File(paths.prefixDir)
 
+        // UPDATE AMAN DATA: bila bootstrap sudah ada, jangan sentuh apa pun.
+        // workspaces/, library/, dan config/providers.json tidak pernah dihapus
+        // atau ditimpa oleh proses pemasangan.
         if (prefixFile.isDirectory && File(prefixFile, "bin/sh").exists()) {
             Log.i(TAG, "Bootstrap sudah terpasang di ${paths.prefixDir}")
             File(paths.homeDir).mkdirs()
             File(paths.tmpDir).mkdirs()
+            markInstallComplete(context)
             return
         }
 
@@ -152,6 +197,7 @@ object BootstrapInstaller {
         fixTermuxPaths(paths)
 
         Log.i(TAG, "Bootstrap berhasil dipasang di ${paths.prefixDir}")
+        markInstallComplete(context)
     }
 
     private fun fixTermuxPaths(paths: Paths) {

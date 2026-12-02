@@ -934,7 +934,10 @@ def cmd_ws(args) -> str:
         result = bridge.proposal_confirm(ws)
         emit_ui_sync("workspace", ws or "list")
     elif action == "gallery":
-        result = bridge.gallery_list(ws, args.kind or "all", project, args.ratio or "")
+        result = bridge.gallery_list(
+            ws, args.kind or "all", project, args.ratio or "",
+            getattr(args, "media_type", "") or "",
+        )
     elif action == "publish-kit-save":
         result = bridge.publish_kit_save(ws, project, args.title, args.description, args.tags)
     elif action == "publish-kit-get":
@@ -1163,6 +1166,7 @@ def main():
     p_ws.add_argument("--role", default="user")
     p_ws.add_argument("--proposal-json", default="{}")
     p_ws.add_argument("--kind", default="all")
+    p_ws.add_argument("--media-type", dest="media_type", default="")
     p_ws.add_argument("--ratio", default="")
     p_ws.add_argument("--title", default="")
     p_ws.add_argument("--description", default="")

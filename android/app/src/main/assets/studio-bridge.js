@@ -2638,8 +2638,8 @@ function runStudioPython(args, timeoutMs = 60000) {
 }
 
 function buildHubCatalog() {
-  return runStudioPython(['engine/provider_config.py', 'models', '--full'], 45000)
-    .then((catalog) => runStudioPython(['engine/usage_tracker.py', 'status'], 45000)
+  return runStudioPython(['-m', 'engine.provider_config', 'models', '--full'], 45000)
+    .then((catalog) => runStudioPython(['-m', 'engine.usage_tracker', 'status'], 45000)
       .then((usage) => ({ catalog, usage })));
 }
 
@@ -2721,11 +2721,14 @@ async function handleHubChat(req, res, body, userMsg) {
   if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
 
   const activeWorkspace = session.workspace || st.active_workspace || '';
-  const args = ['engine/operator.py', '--hub-chat', userMsg, '--mode', chatMode,
+  const args = ['-m', 'engine.operator', '--hub-chat', userMsg, '--mode', chatMode,
     '--provider', provider || 'auto', '--session-id', session.id];
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
   if (activeWorkspace) args.push('--workspace', activeWorkspace);
+  // Project aktif: chat.json terisolasi milik Project (bukan sesi Beranda).
+  const reqProject = body.project ? path.basename(String(body.project).trim()) : '';
+  if (reqProject) args.push('--project', reqProject);
   for (const file of attachments) args.push('--file', file);
 
   const proc = spawn(resolvePythonBin(), args, {
@@ -3963,7 +3966,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && pathname === '/api/models/refresh') {
     try {
-      const result = await runStudioPython(['engine/usage_tracker.py', 'refresh'], 90000);
+      const result = await runStudioPython(['-m', 'engine.usage_tracker', 'refresh'], 90000);
       return sendJson(res, 200, { status: 'ok', ...result });
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message });
@@ -3972,7 +3975,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && pathname === '/api/settings/providers') {
     try {
-      const settings = await runStudioPython(['engine/provider_config.py', 'settings'], 30000);
+      const settings = await runStudioPython(['-m', 'engine.provider_config', 'settings'], 30000);
       const { catalog, usage } = await buildHubCatalog();
       return sendJson(res, 200, {
         status: 'ok', ...settings, providers: catalog.providers,
@@ -3988,7 +3991,7 @@ const server = http.createServer(async (req, res) => {
     try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
     try {
       const saved = await runStudioPython(
-        ['engine/provider_config.py', 'save-settings', '--json', JSON.stringify(body)], 30000);
+        ['-m', 'engine.provider_config', 'save-settings', '--json', JSON.stringify(body)], 30000);
       return sendJson(res, 200, { status: 'ok', ...saved });
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message });
@@ -4184,7 +4187,7 @@ const server = http.createServer(async (req, res) => {
   // langsung ke workspace.json dari JS.
   const runAnchorCli = async (args, timeoutMs = 60000) => {
     try {
-      const out = await runStudioPython(['engine/studio_cli.py', 'ws', ...args], timeoutMs);
+      const out = await runStudioPython(['-m', 'engine.studio_cli', 'ws', ...args], timeoutMs);
       if (out && typeof out === 'object') return out;
       return { status: 'error', error: 'Output CLI tidak valid' };
     } catch (e) {
@@ -4306,6 +4309,7 @@ const server = http.createServer(async (req, res) => {
     if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
     return sendJson(res, 200, await runAnchorCli(['--action', 'gallery', '--workspace', wsParam(),
       '--kind', String(urlObj.searchParams.get('kind') || 'all'),
+      '--media-type', String(urlObj.searchParams.get('type') || urlObj.searchParams.get('media_type') || ''),
       '--project', projParam(), '--ratio', String(urlObj.searchParams.get('ratio') || '')]));
   }
 

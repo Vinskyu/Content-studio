@@ -552,16 +552,21 @@ def execute_local_tool(name: str, args: Dict[str, Any], session: Dict[str, Any])
 
     elif name == "run_studio_cli":
         cli_args = args.get("args", [])
-        cli_py = os.path.join(_script_dir, "studio_cli.py")
-        cmd = [sys.executable, cli_py] + [str(a) for a in cli_args]
+        # Jalankan sebagai MODUL (bukan path file) agar package 'engine' tetap
+        # terpakai dan engine/operator.py tidak membajak modul stdlib 'operator'.
+        root_dir_for_cli = os.path.dirname(_script_dir)
+        cmd = [sys.executable, "-m", "engine.studio_cli"] + [str(a) for a in cli_args]
         env = dict(os.environ)
+        env["PYTHONPATH"] = root_dir_for_cli + (
+            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         if "BRIDGE_PORT" not in env:
             env["BRIDGE_PORT"] = os.environ.get("PORT", "18950")
         # Agar log CLI langsung mengalir ke kartu thinking, bukan tertahan buffer.
         env["PYTHONUNBUFFERED"] = "1"
         _emit_step("Menjalankan CLI: " + " ".join(str(a) for a in cli_args[:4]))
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
+            proc = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                                  cwd=root_dir_for_cli, timeout=600)
             for line in proc.stderr.splitlines():
                 l_str = line.strip()
                 if l_str.startswith("[STEP]") or l_str.startswith("[UI_SYNC]"):
@@ -1058,7 +1063,8 @@ def execute_command(
     provider: str = "auto",
     model: Optional[str] = None,
     effort: Optional[str] = None,
-    session_id: Optional[str] = None
+    session_id: Optional[str] = None,
+    project: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Pintu masuk interaktif utama:
@@ -1069,7 +1075,7 @@ def execute_command(
     session = load_session()
     text = (input_text or "").strip()
     workspace = session.get("active_workspace", "default")
-    project = str(session.get("active_project") or "")
+    project = str(project or session.get("active_project") or "")
 
     # STOP: pembatalan proses kapan pun (sebelum router dipanggil)
     if text.lower() in ("/stop", "/batal", "/stop all"):
@@ -1136,21 +1142,26 @@ if __name__ == "__main__":
     parser.add_argument("--effort", default=None, choices=["low", "medium", "high"], help="Kedalaman reasoning")
     parser.add_argument("--session-id", default=None, help="ID sesi untuk context handoff")
     parser.add_argument("--workspace", default=None, help="Workspace/proyek aktif")
+    parser.add_argument("--project", default=None, help="Project aktif di dalam Workspace (chat.json terisolasi)")
     parser.add_argument("--hub-chat", action="store_true", help="Mode bridge: cetak jawaban final polos ke stdout")
     parser.add_argument("--bridge-port", default=None, help="Port server studio-bridge lokal")
     args = parser.parse_args()
 
     if args.bridge_port:
         os.environ["BRIDGE_PORT"] = args.bridge_port
-    if args.workspace:
+    if args.workspace or args.project:
         sess = load_session()
-        sess["active_workspace"] = args.workspace
+        if args.workspace:
+            sess["active_workspace"] = args.workspace
+        if args.project:
+            sess["active_project"] = args.project
         save_session(sess)
 
     if args.prompt:
         res = execute_command(
             args.prompt, args.file, mode=args.mode, provider=args.provider,
             model=args.model, effort=args.effort, session_id=args.session_id,
+            project=args.project,
         )
         if args.hub_chat:
             # Bridge membaca stdout sebagai delta; marker progres tetap di stderr.

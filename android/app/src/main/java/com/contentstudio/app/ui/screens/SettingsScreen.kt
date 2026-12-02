@@ -62,15 +62,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val SetCanvas = Color(0xFF0B0C0E)
-private val SetSurface = Color(0xFF15171C)
-private val SetActive = Color(0xFF1E2128)
-private val SetAccent = Color(0xFF2A2F3A)
-private val SetText = Color(0xFFF2F4F8)
-private val SetMuted = Color(0xFF8A919E)
-private val SetSafe = Color(0xFF34D399)
-private val SetWarn = Color(0xFFFBBF24)
-private val SetDanger = Color(0xFFF87171)
+private val SetCanvas = Color(0xFFFFFFFF)
+private val SetSurface = Color(0xFFF5F6F8)
+private val SetActive = Color(0xFFECEEF2)
+private val SetAccent = Color(0xFFE2E5EB)
+private val SetText = Color(0xFF111318)
+private val SetMuted = Color(0xFF5A6070)
+private val SetSafe = Color(0xFF2F6B4F)
+private val SetWarn = Color(0xFF9A6700)
+private val SetDanger = Color(0xFFB42318)
 
 @Composable
 fun ProviderSettingsDialog(onDismiss: () -> Unit) {

@@ -54,15 +54,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val PickerCanvas = Color(0xFF0B0C0E)
-private val PickerSurface = Color(0xFF15171C)
-private val PickerActive = Color(0xFF1E2128)
-private val PickerAccent = Color(0xFF2A2F3A)
-private val PickerText = Color(0xFFF2F4F8)
-private val PickerMuted = Color(0xFF8A919E)
-private val PickerSafe = Color(0xFF34D399)
-private val PickerWarn = Color(0xFFFBBF24)
-private val PickerDanger = Color(0xFFF87171)
+private val PickerCanvas = Color(0xFFFFFFFF)
+private val PickerSurface = Color(0xFFF5F6F8)
+private val PickerActive = Color(0xFFECEEF2)
+private val PickerAccent = Color(0xFFE2E5EB)
+private val PickerText = Color(0xFF111318)
+private val PickerMuted = Color(0xFF5A6070)
+private val PickerSafe = Color(0xFF2F6B4F)
+private val PickerWarn = Color(0xFF9A6700)
+private val PickerDanger = Color(0xFFB42318)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

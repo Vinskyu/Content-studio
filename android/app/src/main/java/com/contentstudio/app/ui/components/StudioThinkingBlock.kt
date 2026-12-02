@@ -29,7 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Icon
+import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -50,7 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.Text
+import androidx.compose.material3.Text
 import kotlinx.coroutines.delay
 
 /**
@@ -65,11 +65,11 @@ data class ThinkingEntry(
     val timestampMs: Long
 )
 
-private val ThinkSurface = Color(0xFF15171C)
-private val ThinkLine = Color(0xFF2A2F3A)
-private val ThinkMuted = Color(0xFF8A919E)
-private val ThinkStep = Color(0xFFC5CBD6)
-private val ThinkPrimary = Color(0xFFF2F4F8)
+private val ThinkSurface = Color(0xFFF5F6F8)
+private val ThinkLine = Color(0xFFE2E5EB)
+private val ThinkMuted = Color(0xFF5A6070)
+private val ThinkStep = Color(0xFF5A6070)
+private val ThinkPrimary = Color(0xFF111318)
 
 /**
  * Blok live thinking ala Claude: terbuka & mengalir saat agen berpikir,
