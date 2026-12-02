@@ -13,8 +13,8 @@ android {
         // targetSdk 28 diperlukan agar binary Linux di $PREFIX/bin dapat dieksekusi
         // tanpa terblokir oleh kebijakan SELinux W^X pada Android 10+ (sama seperti Termux & AnyClaw).
         targetSdk = 28
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

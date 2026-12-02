@@ -25,6 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -959,51 +960,61 @@ object LinuxRuntimeManager {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             var bytesRead = 0L
 
-            context.assets.open("studio-core.zip").use { rawInput ->
-                val countingInput = object : java.io.FilterInputStream(rawInput) {
-                    override fun read(b: ByteArray, off: Int, len: Int): Int {
-                        val n = super.read(b, off, len)
-                        if (n > 0) {
-                            digest.update(b, off, n)
-                            bytesRead += n
-                            val pct = 0.65f + 0.15f * (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                            val readMb = String.format(java.util.Locale.US, "%.1f", bytesRead / (1024.0 * 1024.0))
-                            _setupProgress.value = pct
-                            _setupProgressText.value = "${(pct * 100).toInt()}% · $readMb / $totalMb"
-                        }
-                        return n
+            // Salin aset UTUH sambil menghitung hash. ZipInputStream berhenti sebelum
+            // central directory, jadi menghitung hash dari pembacaan ZipInputStream
+            // selalu menghasilkan nilai berbeda dari hash aset APK.
+            val zipCopy = File(context.cacheDir, "studio-core-verify.zip")
+            if (zipCopy.exists()) zipCopy.delete()
+            context.assets.open("studio-core.zip").use { input ->
+                FileOutputStream(zipCopy).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var read = input.read(buffer)
+                    while (read != -1) {
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                        bytesRead += read
+                        val pct = 0.65f + 0.15f * (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                        val readMb = String.format(java.util.Locale.US, "%.1f", bytesRead / (1024.0 * 1024.0))
+                        _setupProgress.value = pct
+                        _setupProgressText.value = "${(pct * 100).toInt()}% · $readMb / $totalMb"
+                        read = input.read(buffer)
                     }
-                }
-                ZipInputStream(countingInput).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (entry.name.startsWith("workspaces/") || entry.name.startsWith("library/") || entry.name.startsWith("config/")) {
-                            zis.closeEntry()
-                            entry = zis.nextEntry
-                            continue
-                        }
-                        val outFile = File(staging, entry.name)
-                        if (entry.isDirectory) {
-                            outFile.mkdirs()
-                        } else {
-                            outFile.parentFile?.mkdirs()
-                            FileOutputStream(outFile).use { output ->
-                                zis.copyTo(output)
-                            }
-                            if (entry.name.endsWith(".py") || entry.name.endsWith(".sh")) {
-                                outFile.setExecutable(true)
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
+                    output.flush()
+                    runCatching { output.fd.sync() }
                 }
             }
 
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
             if (expectedSha.isNotBlank() && actualSha != expectedSha) {
+                zipCopy.delete()
                 throw RuntimeException("SHA-256 studio-core.zip tidak cocok.")
             }
+
+            ZipInputStream(FileInputStream(zipCopy).buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (entry.name.startsWith("workspaces/") || entry.name.startsWith("library/") || entry.name.startsWith("config/")) {
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                        continue
+                    }
+                    val outFile = File(staging, entry.name)
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { output ->
+                            zis.copyTo(output)
+                        }
+                        if (entry.name.endsWith(".py") || entry.name.endsWith(".sh")) {
+                            outFile.setExecutable(true)
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+            zipCopy.delete()
             if (!runCoreSmokeTest(context, staging)) {
                 throw RuntimeException("Smoke test import studio-core di .staging gagal.")
             }
