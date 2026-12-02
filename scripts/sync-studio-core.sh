@@ -52,6 +52,17 @@ with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(full, rel)
             count += 1
 
+REQUIRED = [
+    "engine/url_reader.py",
+    "engine/llm_hub.py",
+    "engine/task_router.py",
+    "AGENTS.md",
+]
+with zipfile.ZipFile(zip_path) as check:
+    names = set(check.namelist())
+missing = [name for name in REQUIRED if name not in names]
+if missing:
+    raise SystemExit("studio-core.zip tidak lengkap: " + ", ".join(missing))
 print(f"Synced studio-core.zip successfully ({count} files packaged)")
 '
 rm -rf "$DEST_CORE"

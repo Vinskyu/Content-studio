@@ -46,6 +46,7 @@ sealed interface StudioNavState {
     data class Render(val name: String) : StudioNavState
     data class Voiceover(val name: String) : StudioNavState
     data class Folder(val project: String, val branch: String) : StudioNavState
+    data class Workspace(val id: String) : StudioNavState
     data class Preview(
         val workspace: String,
         val path: String,
@@ -143,12 +144,14 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             open(StudioNavState.ChatRoom(targetName, workspace, prompt, format))
                         },
                         onOpenApiKeys = { open(StudioNavState.ApiKeys) },
-                        onOpenWorkspaceProject = { workspace, projectId, title ->
+                        onOpenWorkspace = { workspaceId -> open(StudioNavState.Workspace(workspaceId)) },
+                        onOpenWorkspaceChat = { workspace, projectId, title, prompt ->
                             LinuxRuntimeManager.setActiveWorkspace(workspace)
                             open(
                                 StudioNavState.ChatRoom(
                                     project = title,
                                     branch = workspace,
+                                    initialPrompt = prompt,
                                     projectId = projectId,
                                 ),
                             )
@@ -172,6 +175,29 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                         onOpenCallHistory = { open(StudioNavState.CallHistory) },
                         onOpenAgentDiagnostics = { open(StudioNavState.AgentDiagnostics) },
                         onSelectTab = { openTab(it) },
+                    )
+                }
+
+                is StudioNavState.Workspace -> {
+                    val workspaces by com.contentstudio.app.runtime.StudioProjectsRepository.workspaces
+                        .collectAsState()
+                    WorkspaceScreen(
+                        workspace = workspaces.firstOrNull { it.id == state.id },
+                        workspaceId = state.id,
+                        onBack = { stack.removeAt(stack.lastIndex) },
+                        onOpenProjectChat = { workspace, projectId, title ->
+                            LinuxRuntimeManager.setActiveWorkspace(workspace)
+                            open(
+                                StudioNavState.ChatRoom(
+                                    project = title,
+                                    branch = workspace,
+                                    projectId = projectId,
+                                ),
+                            )
+                        },
+                        onOpenFile = { workspace, path, fullPath, isVideo ->
+                            open(StudioNavState.Preview(workspace, path, fullPath, isVideo))
+                        },
                     )
                 }
 

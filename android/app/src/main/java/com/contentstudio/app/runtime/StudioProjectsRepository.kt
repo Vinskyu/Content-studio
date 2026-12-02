@@ -229,6 +229,7 @@ data class WorkspaceProposal(
 data class GalleryFile(
     val workspace: String,
     val project: String,
+    val projectTitle: String = "",
     val name: String,
     val path: String,
     val kind: String = "final",
@@ -391,9 +392,10 @@ object StudioProjectsRepository {
         return res.body
     }
 
-    fun workspaceGallery(workspace: String): List<GalleryFile> {
+    /** Galeri satu Workspace. kind: final (default), raw, atau all. */
+    fun workspaceGallery(workspace: String, kind: String = "final"): List<GalleryFile> {
         val res = StudioApiClient.getBlocking(
-            "/api/workspaces/$workspace/gallery",
+            "/api/workspaces/$workspace/gallery?kind=$kind",
             timeoutMs = 30_000,
         )
         val arr = res.optJSONArray("items") ?: return emptyList()
@@ -404,6 +406,7 @@ object StudioProjectsRepository {
                 GalleryFile(
                     workspace = obj.optString("workspace", workspace),
                     project = obj.optString("project"),
+                    projectTitle = obj.optString("project_title"),
                     name = obj.optString("name"),
                     path = obj.optString("path"),
                     kind = obj.optString("kind", "final"),
@@ -411,6 +414,15 @@ object StudioProjectsRepository {
             )
         }
         return out
+    }
+
+    /** Hapus satu file galeri milik workspace ini (ditolak server bila di luar). */
+    fun deleteGalleryFile(workspace: String, path: String): JSONObject {
+        val res = StudioApiClient.postBlocking(
+            "/api/workspaces/$workspace/gallery/delete",
+            JSONObject().put("path", path),
+        )
+        return res.body
     }
 
     /** Workspace baru dibuat user dari Beranda (bukan project). */

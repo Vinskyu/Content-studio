@@ -1204,6 +1204,9 @@ def _order_candidates(pool: List[Dict[str, Any]], task_kind: str,
             0 if pid in first else 1,
             1 if (pid in last and pid not in first) else 0,
             0 if qg.is_available(pid) else 1,
+            # Gateway anonim Kilo (limit cepat habis) selalu di belakang provider
+            # resmi yang API key-nya aktif, untuk semua jenis tugas.
+            1 if pid == "kilo" else 0,
             skill_rank,
             0 if cand.get("tier") == wanted_tier else 1,
             _candidate_latency_ms(pid, str(cand.get("model") or "")),
@@ -1289,8 +1292,32 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
         with_tools = [c for c in pool if (c.get("caps") or {}).get("tools")]
         if with_tools:
             pool = with_tools
+    pool = _prefer_keyed_providers(pool)
     ordered = _order_candidates(pool, kind, skill)
     return qg.prepare_candidates(ordered, task_type, conversation_id)
+
+
+KEYED_FREE_PROVIDERS = ("groq", "gemini", "openrouter", "cloudflare")
+
+
+def _prefer_keyed_providers(pool: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Auto: provider gratis resmi ber-API key dulu, Kilo anonim paling akhir.
+
+    Urutan mengikuti pool semula (stabil); Kilo hanya disentuh bila ada
+    kandidat lain yang siap, sehingga Auto tetap tidak pernah kosong.
+    """
+    if not pool:
+        return pool
+    kilo = [c for c in pool if str(c.get("provider") or "") == "kilo"]
+    if not kilo:
+        return pool
+    keyed = [c for c in pool if str(c.get("provider") or "") in KEYED_FREE_PROVIDERS]
+    others = [c for c in pool
+              if str(c.get("provider") or "") != "kilo"
+              and str(c.get("provider") or "") not in KEYED_FREE_PROVIDERS]
+    if not keyed and not others:
+        return pool
+    return keyed + others + kilo
 
 
 def antigravity_ready() -> bool:

@@ -1573,16 +1573,24 @@ function createWorkspaceProject(wsName, opts = {}) {
   return { ...project, path: pDir };
 }
 
-function workspaceGallery(wsName) {
+/**
+ * Galeri KHUSUS satu Workspace (tidak pernah membaca workspace lain).
+ * kind: final (default) = folder final/ tiap project, raw = folder raw/,
+ * all = keduanya. Setiap item membawa project + project_title asalnya.
+ */
+function workspaceGallery(wsName, kind) {
+  const requested = String(kind || 'final').toLowerCase();
+  const mode = ['final', 'raw', 'all'].includes(requested) ? requested : 'final';
   const wsDir = workspaceDirOf(wsName);
   const wsId = slugifyName(wsName);
   const items = [];
-  const addFiles = (dir, projectId, kind) => {
+  const addFiles = (dir, projectId, projectTitle, fileKind) => {
     for (const name of listRealFiles(dir)) {
       items.push({
         workspace: wsId,
         project: projectId,
-        kind,
+        project_title: projectTitle,
+        kind: fileKind,
         name,
         path: path.join(dir, name),
       });
@@ -1594,13 +1602,37 @@ function workspaceGallery(wsName) {
     try { entries = fs.readdirSync(projectsDir, { withFileTypes: true }); } catch (_) {}
     for (const ent of entries) {
       if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
-      addFiles(path.join(projectsDir, ent.name, 'final'), ent.name, 'final');
+      const pDir = path.join(projectsDir, ent.name);
+      const meta = readJsonSafe(path.join(pDir, 'project.json'));
+      const title = String(meta.title || meta.name || ent.name);
+      if (mode === 'final' || mode === 'all') addFiles(path.join(pDir, 'final'), ent.name, title, 'final');
+      if (mode === 'raw' || mode === 'all') addFiles(path.join(pDir, 'raw'), ent.name, title, 'raw');
     }
   }
-  // Workspace lama: render/output di akar workspace tetap tampil.
-  addFiles(path.join(wsDir, 'renders'), wsId, 'legacy_render');
-  addFiles(path.join(wsDir, 'output'), wsId, 'legacy_output');
+  if (mode === 'final' || mode === 'all') {
+    // Workspace lama: render/output di akar workspace tetap tampil.
+    addFiles(path.join(wsDir, 'renders'), wsId, wsName, 'legacy_render');
+    addFiles(path.join(wsDir, 'output'), wsId, wsName, 'legacy_output');
+  }
   return items;
+}
+
+/** Hapus satu file galeri; hanya boleh di dalam workspace yang disebut. */
+function deleteWorkspaceGalleryFile(wsName, filePath) {
+  const wsDir = path.resolve(workspaceDirOf(wsName));
+  const target = path.resolve(String(filePath || ''));
+  const prefix = wsDir + path.sep;
+  if (!target.startsWith(prefix)) {
+    throw new Error('File berada di luar workspace ini');
+  }
+  const rel = path.relative(wsDir, target).replace(/\\/g, '/');
+  const allowed = /^projects\/[^/]+\/(final|raw)\//.test(rel) || /^(renders|output)\//.test(rel);
+  if (!allowed) throw new Error('Hanya file galeri (final/raw/renders/output) yang bisa dihapus');
+  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+    throw new Error('File galeri tidak ditemukan');
+  }
+  fs.unlinkSync(target);
+  return { deleted: rel };
 }
 
 /** Workspace baru: dibuat hanya dari aksi nyata user (bukan agen). */
@@ -5178,14 +5210,29 @@ const server = http.createServer(async (req, res) => {
   const wsGalleryMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/gallery$/);
   if (req.method === 'GET' && wsGalleryMatch) {
     const wsName = decodeURIComponent(wsGalleryMatch[1]);
+    const kind = new URL(req.url, `http://${req.headers.host || 'localhost'}`).searchParams.get('kind') || 'final';
     try {
       return sendJson(res, 200, {
         status: 'ok',
         workspace: slugifyName(wsName),
-        items: workspaceGallery(wsName),
+        kind,
+        items: workspaceGallery(wsName, kind),
       });
     } catch (e) {
       return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal membaca galeri' });
+    }
+  }
+
+  const wsGalleryDeleteMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/gallery\/delete$/);
+  if (req.method === 'POST' && wsGalleryDeleteMatch) {
+    const wsName = decodeURIComponent(wsGalleryDeleteMatch[1]);
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const result = deleteWorkspaceGalleryFile(wsName, body.path);
+      return sendJson(res, 200, { status: 'ok', ...result });
+    } catch (e) {
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal menghapus file' });
     }
   }
 

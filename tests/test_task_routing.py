@@ -83,13 +83,17 @@ class TaskRoutingTest(unittest.TestCase):
         self.assertEqual(pool[0]["provider"], "antigravity", pool)
         self.assertIn("groq", [c["provider"] for c in pool])
 
-    def test_light_task_prefers_the_fastest_free_model_and_antigravity_last(self):
+    def test_light_task_prefers_keyed_provider_then_kilo_last_and_antigravity_last(self):
         cfg = self._cfg({
             "kilo": [free_model("vendor/fast-mini:free", "fast")],
             "groq": [free_model("openai/gpt-oss-120b", "strong")],
         })
         pool = self._pool(cfg, "fast_chat")
-        self.assertEqual(pool[0]["provider"], "kilo", pool)
+        # Provider resmi ber-API key didahulukan; gateway anonim Kilo tidak
+        # menabrak limit lebih dulu.
+        self.assertEqual(pool[0]["provider"], "groq", pool)
+        order = [c["provider"] for c in pool]
+        self.assertLess(order.index("groq"), order.index("kilo"), pool)
         self.assertEqual(pool[-1]["provider"], "antigravity", pool)
 
     def test_measured_latency_reorders_light_tasks(self):
@@ -98,22 +102,26 @@ class TaskRoutingTest(unittest.TestCase):
             "groq": [free_model("openai/gpt-oss-20b", "fast")],
         })
         # Kebijakan awal menaruh groq lebih cepat; pengukuran nyata membaliknya.
+        # Kilo tetap di belakang provider resmi ber-API key.
         model_ledger.record_latency("groq", "openai/gpt-oss-20b", 4.0, ok=True)
         model_ledger.record_latency("kilo", "vendor/fast-mini:free", 0.4, ok=True)
         pool = self._pool(cfg, "fast_chat")
-        self.assertEqual(pool[0]["provider"], "kilo", pool)
+        self.assertEqual(pool[0]["provider"], "groq", pool)
+        order = [c["provider"] for c in pool]
+        self.assertLess(order.index("groq"), order.index("kilo"), pool)
 
     def test_policy_initial_latency_is_used_before_any_measurement(self):
         cfg = self._cfg({
             "kilo": [free_model("vendor/fast-mini:free", "fast")],
+            "groq": [free_model("openai/gpt-oss-20b", "fast")],
             "cohere": [free_model("command-r7b", "fast")],
         })
         pool = self._pool(cfg, "fast_chat")
-        order = [c["provider"] for c in pool if c["provider"] != "antigravity"]
-        # kilo (1200 ms) lebih cepat dari cohere (1800 ms) menurut kebijakan.
-        self.assertEqual(order[0], "kilo", pool)
+        order = [c["provider"] for c in pool if c["provider"] not in ("antigravity", "kilo")]
+        # groq (700 ms) lebih cepat dari cohere (1800 ms) menurut kebijakan.
+        self.assertEqual(order[0], "groq", pool)
         self.assertGreater(model_policy.initial_latency_ms("cohere"),
-                           model_policy.initial_latency_ms("kilo"))
+                           model_policy.initial_latency_ms("groq"))
 
     def test_antigravity_hidden_when_not_logged_in(self):
         cfg = self._cfg({"kilo": [free_model("vendor/fast-mini:free", "fast")]})
