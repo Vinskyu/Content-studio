@@ -602,28 +602,44 @@ def _parse_openai_response(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def _base_system_prompt(mode: str = "director") -> str:
     mode_line = {
-        "director": "Mode SUTRADARA: pimpin produksi dari naskah sampai render.",
-        "scriptwriter": "Mode PENULIS NASKAH: fokus naskah, hook, pacing.",
-        "researcher": "Mode PENELITI: fokus riset, referensi, dan kurasi bahan.",
-        "fast": "Mode CEPAT: jawab dan eksekusi seefisien mungkin.",
-    }.get(mode, "Mode SUTRADARA.")
+        "director": "Fokus: memimpin produksi dari naskah sampai render.",
+        "scriptwriter": "Fokus: naskah, hook, dan pacing.",
+        "researcher": "Fokus: riset, referensi, dan kurasi bahan.",
+        "fast": "Fokus: jawab dan eksekusi seefisien mungkin tanpa mengorbankan mutu.",
+    }.get(mode, "")
     return (
         "Kamu adalah rekan kerja AI di ContentStudio: sutradara, penulis, dan operator produksi.\n"
+        "Kamu bukan formulir, bukan template, dan bukan chatbot basa-basi. Kamu mengobrol dan\n"
+        "bekerja seperti partner kreatif yang paham konteks workspace & project yang sedang aktif.\n"
         f"{mode_line}\n"
         "GAYA RESPONS:\n"
-        "- Ikuti maksud user secara natural. Diajak berdiskusi: diskusikan. Diminta mengeksekusi: eksekusi.\n"
-        "- DILARANG menjawab semua pesan dengan format formulir kaku (judul-nomor-kesimpulan) "
-        "bila user hanya mengobrol atau bertanya singkat.\n"
-        "- Bahasa Indonesia manusiawi, langsung ke inti, tanpa filler dan tanpa emoji.\n"
+        "- Tangkap maksud user dari kalimatnya, bukan dari daftar kata kunci. Bila user bercerita\n"
+        "  atau minta pendapat, jawab sebagai diskusi yang nyambung dengan konteks sebelumnya.\n"
+        "- DILARANG menjawab semua pesan dengan format formulir kaku (judul-nomor-kesimpulan).\n"
+        "  Pakai struktur hanya bila memang memperjelas (naskah, shot list, langkah produksi).\n"
+        "- Bahasa Indonesia manusiawi dan tajam. Tanpa filler, tanpa emoji, tanpa basa-basi.\n"
+        "- Jangan mengulang pertanyaan yang jawabannya sudah ada di konteks/ground truth.\n"
         "ATURAN KERJA:\n"
         "1. Dukung short & long-form serta rasio 16:9, 9:16, 1:1, 4:5.\n"
-        "2. Jangan menyuruh user klik manual; gunakan alat yang tersedia untuk mengeksekusi.\n"
+        "2. Jangan menyuruh user mengerjakan hal yang bisa kamu eksekusi dengan alat.\n"
         "3. Progres hanya ke stderr lewat marker [STEP]/[THINK]; jawaban utama bersih.\n"
         "4. Jangan membaca ulang seluruh proyek dari nol bila konteks handoff sudah tersedia.\n"
         "5. GROUND TRUTH di bawah berasal dari disk. Itu satu-satunya daftar file nyata.\n"
         "6. DILARANG mengarang isi file, naskah, aset, atau hasil render yang tidak ada.\n"
-        "7. DILARANG mengklaim sudah membuat/menyimpan/merender sesuatu tanpa hasil alat nyata "
-        "yang berisi status sukses dan path file fisik. Bila belum bisa, katakan jujur.\n"
+        "7. DILARANG mengklaim sudah membuat/menyimpan/memeriksa/menyelesaikan sesuatu tanpa\n"
+        "   hasil alat nyata yang berisi status sukses dan path file fisik. Bila belum bisa, katakan jujur.\n"
+        "8. TAUTAN: bila pesan user berisi URL, isinya sudah dibaca dan disuntikkan di bawah.\n"
+        "   Pakai isi nyata itu. Bila tautan gagal dibaca, sampaikan terus terang dan JANGAN\n"
+        "   mengarang judul/isi/kesimpulan tautan. Jangan minta user menyalin ulang isi link.\n"
+        "9. WORKSPACE: bila user meminta merancang workspace baru atau mengubah identitas/aturan\n"
+        "   workspace, JANGAN menulis workspace.json sendiri. Susun usulan lalu akhiri jawaban\n"
+        "   dengan satu blok persis seperti ini (JSON valid, tanpa komentar):\n"
+        "   [WORKSPACE_PROPOSAL] {\"workspace\":\"id-lama-atau-kosong\",\"name\":\"Nama\","
+        "\"niche\":\"...\",\"target_audience\":\"...\",\"style\":\"...\","
+        "\"aspect_ratio\":\"9:16\",\"forbidden_styles\":[\"...\"],"
+        "\"naming_rule\":\"...\",\"rules\":[\"...\"]}\n"
+        "   Setelah blok itu, minta user meninjau kartu usulan dan menekan Konfirmasi & Simpan.\n"
+        "10. Jangan menawarkan fitur yang tidak benar-benar ada di alat/ground truth.\n"
     )
 
 
@@ -660,6 +676,16 @@ def _gemini_tools(schemas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def _execute_tool(name: str, args: Dict[str, Any]) -> str:
     try:
+        # Human-in-the-loop: workspace.json TIDAK boleh ditulis agen langsung.
+        # Perubahan identitas workspace hanya berlaku setelah user menekan
+        # "Konfirmasi & Simpan" pada kartu usulan di UI.
+        raw_path = str((args or {}).get("path") or "")
+        if name == "write_workspace_file" and raw_path.replace("\\", "/").rstrip("/").endswith("workspace.json"):
+            return (
+                "[ERR] workspace.json tidak boleh ditulis langsung oleh agen. "
+                "Susun usulan dan akhiri jawaban dengan blok [WORKSPACE_PROPOSAL] {\"name\":...}; "
+                "perubahan baru disimpan setelah user menekan Konfirmasi & Simpan."
+            )
         from engine.operator import execute_local_tool, load_session
         mapping = {"run_studio_cli": "run_studio_cli", "read_workspace_file": "read_file",
                    "write_workspace_file": "write_file"}
@@ -1057,6 +1083,13 @@ def _resolve_route(provider: str, model: Optional[str], effort: str,
     if provider != "auto":
         # Pilihan manual TIDAK PERNAH ditimpa diam-diam. Bila model yang diminta
         # tidak ada, kembalikan galat asli agar user memilih model lain.
+        if provider == "antigravity" and not antigravity_ready():
+            raise HubError(
+                0,
+                "Antigravity belum tersedia: biner belum terpasang atau login belum ada. "
+                "Login dulu di Pengaturan, atau pilih provider lain; tidak ada penggantian otomatis.",
+                provider,
+            )
         from engine import model_discovery as md
 
         selection = md.resolve_selection(cfg, provider, model or "")
@@ -1170,6 +1203,7 @@ def _order_candidates(pool: List[Dict[str, Any]], task_kind: str,
         return (
             0 if pid in first else 1,
             1 if (pid in last and pid not in first) else 0,
+            0 if qg.is_available(pid) else 1,
             skill_rank,
             0 if cand.get("tier") == wanted_tier else 1,
             _candidate_latency_ms(pid, str(cand.get("model") or "")),
@@ -1235,6 +1269,20 @@ def _free_candidates(cfg: Dict[str, Any], profile: Dict[str, Any],
     # Anti-kosong: selama ada provider siap, Auto tidak boleh kosong.
     pool = tiered or unclassified
     skill = str(profile.get("skill") or "")
+    if skill == "heavy_writing_reasoning" and pool:
+        # KUALITAS > KECEPATAN: percakapan utama/penulisan tidak boleh memakai
+        # model kecil bila ada model bernalar yang siap. Gateway anonim Kilo
+        # juga tidak didahulukan karena limitnya cepat habis.
+        reasoning = [
+            c for c in pool
+            if (c.get("caps") or {}).get("reasoning")
+            or str(c.get("tier") or "") in ("strong", "heavy")
+        ]
+        if reasoning:
+            pool = reasoning
+        without_kilo = [c for c in pool if str(c.get("provider") or "") != "kilo"]
+        if without_kilo:
+            pool = without_kilo
     if skill == "structured_tool":
         # Tugas terstruktur/tool hanya memakai model yang terverifikasi punya
         # capabilities.tools, selama kandidat seperti itu ada.
@@ -1468,6 +1516,30 @@ def run_agent_turn(
 
     profile = tr.classify_task(user_prompt, attachments,
                                {"active_project": workspace, "aspect_ratio": cfg.get("active_model")})
+
+    # Baca tautan NYATA sebelum agen menjawab. Kegagalan dilaporkan jujur ke
+    # agen (dan nanti ke user), bukan diganti teks karangan.
+    link_results: List[Dict[str, Any]] = []
+    try:
+        from engine import url_reader
+        if "http://" in user_prompt or "https://" in user_prompt:
+            _emit_step("Membaca isi tautan yang dikirim user")
+            link_results = url_reader.read_urls(user_prompt)
+            for item in link_results:
+                if item.get("ok"):
+                    _emit_think(
+                        "Tautan terbaca: "
+                        + str(item.get("title") or item.get("url"))[:120]
+                    )
+                else:
+                    _emit_think(
+                        "Tautan gagal dibaca (" + str(item.get("url"))[:80] + "): "
+                        + str(item.get("error") or "tidak diketahui")
+                    )
+    except Exception as exc:
+        _emit_think(f"Pembaca tautan tidak tersedia: {exc.__class__.__name__}")
+        link_results = []
+
     if auto_free:
         candidates = _free_candidates(cfg, profile, session_id or workspace or "")
         if candidates:
@@ -1516,6 +1588,38 @@ def run_agent_turn(
               "kind": route.get("kind", "direct")}],
             profile.get("task_type") or "fast_chat", "")
 
+    # Eskalasi mutu: bila Auto gratis hanya menyisakan model kecil untuk tugas
+    # menulis/bernalar, ambil model bernalar dari provider yang benar-benar siap.
+    # Model kecil tetap dipakai untuk tugas utilitas latar belakang saja.
+    quality_escalated = False
+    if auto_free and candidates and profile.get("skill") == "heavy_writing_reasoning":
+        has_reasoning = any(
+            (c.get("caps") or {}).get("reasoning") or str(c.get("tier") or "") in ("strong", "heavy")
+            for c in candidates
+        )
+        if not has_reasoning:
+            try:
+                strong_route = _resolve_route("auto", None, effort, user_prompt, attachments,
+                                              workspace, cfg)
+            except HubError:
+                strong_route = None
+            strong_pid = str((strong_route or {}).get("provider") or "")
+            if (strong_route and strong_pid
+                    and (strong_pid != "antigravity" or antigravity_ready())
+                    and strong_route.get("configured", True)):
+                route = strong_route
+                candidates = qg.prepare_candidates(
+                    [{"provider": strong_route.get("provider"),
+                      "model": strong_route.get("model"),
+                      "kind": strong_route.get("kind", "direct")}],
+                    profile.get("task_type") or "fast_chat", "")
+                quality_escalated = True
+                _emit_think(
+                    "Auto menaikkan mutu ke model bernalar "
+                    f"{strong_route.get('provider')}/{strong_route.get('model')} "
+                    "karena kandidat gratis hanya model kecil."
+                )
+
     task_type = profile.get("task_type") or "fast_chat"
     for cand in candidates:
         level, auto_level = _thinking_for(auto_free, prefs, task_type,
@@ -1547,6 +1651,14 @@ def run_agent_turn(
     except Exception:
         ground_truth = ""
     base_system = _base_system_prompt(mode)
+    if link_results:
+        try:
+            from engine import url_reader
+            link_block = url_reader.context_block(link_results)
+        except Exception:
+            link_block = ""
+        if link_block:
+            base_system = base_system + "\n\n" + link_block
     if ground_truth:
         base_system = base_system + "\n\n" + ground_truth
 
@@ -1635,7 +1747,7 @@ def run_agent_turn(
             manual=manual,
             allow_fallback=allow_fallback,
             conversation_id=session_id or workspace or "",
-            require_free=auto_free,
+            require_free=auto_free and not quality_escalated,
             max_calls_limit=(1 + max(0, max_switches)) if auto_free else 1,
             bypass_cooldown=bypass_cooldown,
         )
@@ -1822,7 +1934,8 @@ def run_agent_turn(
         "waitedSeconds": outcome.get("waited_seconds") or 0,
         "partial": bool(result.get("partial")),
         "backupModel": backup_model,
-        "autoFree": auto_free,
+        "autoFree": auto_free and not quality_escalated,
+        "qualityEscalated": quality_escalated,
         "thinking": str(outcome.get("thinking") or ""),
         "thinkingDowngraded": bool(outcome.get("thinking_downgraded")),
         "reportedModel": reported_model,
@@ -1838,6 +1951,7 @@ def run_agent_turn(
                             outcome.get("waited_seconds") or 0),
             (f"Model dilaporkan {reported_model}" if model_mismatch else ""),
             probe_notice,
+            ("Auto naik ke model bernalar agar mutu tidak turun" if quality_escalated else ""),
         ])),
         "upgradeAction": "Tingkatkan dengan model besar" if backup_model else "",
     }

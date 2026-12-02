@@ -156,6 +156,15 @@ def classify_task(prompt: str, attachments: Optional[List[str]] = None,
     complex_hits = _count_hits(text, COMPLEX_HINTS)
     fast_hits = _count_hits(text, FAST_HINTS)
 
+    # Tautan yang ditempel wajib dibaca dan dipahami: itu tugas penalaran.
+    if "http://" in text or "https://" in text:
+        deep_hits += 2
+        signals.append("has_url")
+    if any(word in text for word in ("workspace", "niche", "target audiens", "gaya bahasa",
+                                     "aturan workspace", "rancang identitas")):
+        deep_hits += 2
+        signals.append("workspace_design")
+
     if visual_attachment:
         signals.append("attachment_visual")
     if visual_hits:
@@ -178,12 +187,18 @@ def classify_task(prompt: str, attachments: Optional[List[str]] = None,
         task_type = "pipeline_execution"
     elif deep_hits >= 1:
         task_type = "deep_creative"
-    elif len(text) > 420:
+    elif len(text) > 300:
         task_type = "deep_creative"
-    elif fast_hits >= 1 or len(text) <= 80:
+    elif fast_hits >= 1 and len(text) <= 80:
+        # Hanya sapaan/utilitas singkat yang pantas memakai model ultra-cepat.
+        task_type = "fast_chat"
+    elif len(text) <= 40:
+        # Pesan sangat pendek tanpa sinyal tugas (mis. "Tes"): utilitas ringan.
         task_type = "fast_chat"
     else:
-        task_type = "pipeline_execution" if project_context.get("active_project") else "fast_chat"
+        # KUALITAS > KECEPATAN: percakapan utama, pemahaman konteks, dan
+        # penulisan tidak boleh dilempar ke model kecil hanya demi latensi.
+        task_type = "deep_creative"
 
     requires_multimodal = task_type == "multimodal_visual"
     requires_tools = task_type in ("pipeline_execution", "complex_agent")

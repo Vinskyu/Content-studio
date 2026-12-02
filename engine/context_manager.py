@@ -485,6 +485,27 @@ def build_ground_truth(workspace: str = "", project: str = "") -> str:
             "- aturan penamaan: "
             + (ws_meta.get('naming_rule') or 'tanpa label Eps otomatis, pakai judul topik nyata')
         )
+    if workspace:
+        projects_root = os.path.join(ws_dir, "projects")
+        project_ids = []
+        if os.path.isdir(projects_root):
+            try:
+                project_ids = sorted(
+                    name for name in os.listdir(projects_root)
+                    if not name.startswith(".")
+                    and os.path.isdir(os.path.join(projects_root, name))
+                )
+            except Exception:
+                project_ids = []
+        lines.append(
+            "- project nyata di workspace ini ({}): {}".format(
+                len(project_ids), ", ".join(project_ids) if project_ids else "belum ada"
+            )
+        )
+        lines.append(
+            "- aturan workspace: workspace.json HANYA berubah setelah user menekan "
+            "Konfirmasi & Simpan pada kartu [WORKSPACE_PROPOSAL]."
+        )
     p_dir = project_dir(workspace, project) if workspace else ""
     p_meta = _safe_read_json(os.path.join(p_dir, "project.json")) if p_dir else {}
     if workspace:
@@ -511,7 +532,9 @@ def build_ground_truth(workspace: str = "", project: str = "") -> str:
         "2. DILARANG mengklaim sudah membuat/menyimpan/menyusun/menyelesaikan sesuatu tanpa "
         "pemanggilan alat nyata yang mengembalikan sukses + path file fisik.\n"
         "3. Jika belum bisa dieksekusi otomatis, katakan jujur apa yang bisa dilakukan sekarang.\n"
-        "4. Jangan mengarang isi project.json atau workspace.json; baca dulu bila perlu."
+        "4. Jangan mengarang isi project.json atau workspace.json; baca dulu bila perlu.\n"
+        "5. Perubahan workspace.json wajib lewat kartu usulan + konfirmasi user, bukan tulis langsung.\n"
+        "6. Jangan menyebut project/workspace yang tidak ada di daftar nyata di atas."
     )
     return "\n".join(lines)
 

@@ -24,6 +24,7 @@ if _ROOT_DIR not in sys.path:
     sys.path.append(_ROOT_DIR)
 
 import json
+import shutil
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -317,6 +318,22 @@ def models_endpoint(provider: str, config: Optional[Dict[str, Any]] = None) -> s
     base = resolve_base_url(provider, cfg).rstrip("/")
     return f"{base}/models" if base else ""
 
+def _cli_provider_ready(provider: str) -> bool:
+    """Cek nyata provider CLI: biner terpasang + login (marker) ada.
+
+    Memakai `llm_hub.antigravity_ready` agar satu definisi kebenaran dan
+    mudah diuji; impor dilakukan malas untuk menghindari siklus modul.
+    """
+    if provider != "antigravity":
+        return True
+    try:
+        from engine import llm_hub as _llm
+
+        return bool(_llm.antigravity_ready())
+    except Exception:
+        return False
+
+
 def is_configured(provider: str, config: Optional[Dict[str, Any]] = None) -> bool:
     provider = (provider or "").lower()
     cfg = config or load_config()
@@ -379,13 +396,19 @@ def list_providers(config: Optional[Dict[str, Any]] = None, include_keys: bool =
         if key and key != "cli":
             masked = (key[:3] + "..." + key[-3:]) if len(key) > 8 else "***"
         models = provider_models(pid, cfg)
+        configured = is_configured(pid, cfg)
+        if str(meta.get("kind") or "") == "cli" and not _cli_provider_ready(pid):
+            # KEJUJURAN STATUS: provider CLI tanpa biner/login nyata TIDAK siap.
+            # Sebelum ini UI menampilkan Antigravity hijau padahal belum ada,
+            # dan Auto bisa memilihnya lalu gagal tanpa sebab jelas.
+            configured = False
         entry: Dict[str, Any] = {
             "id": pid,
             "label": meta.get("label"),
             "kind": meta.get("kind"),
             "format": meta.get("format", "cli"),
             "base_url": resolve_base_url(pid, cfg),
-            "configured": is_configured(pid, cfg),
+            "configured": configured,
             "has_key": bool(key),
             "key_masked": masked,
             "key_optional": bool(meta.get("key_optional")),

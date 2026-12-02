@@ -122,7 +122,12 @@ fun ProjectChatScreen(
             )
         }
         ChatController.ensureInitialized()
-        ChatController.refreshSessions()
+        // Chat TERISOLASI per project: muat chat.json project ini saja.
+        if (projectId.isNotBlank()) {
+            ChatController.openProjectChat(branch, projectId)
+        } else {
+            ChatController.refreshSessions()
+        }
         withContext(Dispatchers.IO) { StudioProjectsRepository.refreshAgents() }
     }
 
@@ -130,7 +135,7 @@ fun ProjectChatScreen(
         val cleanInit = initialPrompt.trim()
         if (cleanInit.isNotBlank() && !initialSent) {
             initialSent = true
-            ChatController.sendMessage(cleanInit, branch)
+            ChatController.sendMessage(cleanInit, branch, projectId = projectId)
         }
     }
 
@@ -431,6 +436,15 @@ fun ProjectChatScreen(
             }
         }
 
+        // Kartu usulan workspace: hanya tersimpan setelah Konfirmasi & Simpan.
+        ChatController.workspaceProposal.collectAsState().value?.let { pending ->
+            WorkspaceProposalCard(
+                proposal = pending,
+                project = branch,
+                onDismiss = { ChatController.dismissWorkspaceProposal() },
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -644,6 +658,109 @@ fun ProjectChatScreen(
                 onClick = { ChatController.clearDataWarning() },
                 modifier = Modifier.padding(top = DS.Space10, bottom = DS.Space6),
             )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceProposalCard(
+    proposal: com.contentstudio.app.runtime.WorkspaceProposalData,
+    project: String,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember { mutableStateOf(proposal) }
+    var editing by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val fields = listOf(
+        "ID workspace (folder)" to (draft.workspace to { v: String -> draft = draft.copy(workspace = v) }),
+        "Nama" to (draft.name to { v: String -> draft = draft.copy(name = v) }),
+        "Niche" to (draft.niche to { v: String -> draft = draft.copy(niche = v) }),
+        "Target audiens" to (draft.targetAudience to { v: String -> draft = draft.copy(targetAudience = v) }),
+        "Gaya bahasa" to (draft.style to { v: String -> draft = draft.copy(style = v) }),
+        "Rasio" to (draft.aspectRatio to { v: String -> draft = draft.copy(aspectRatio = v) }),
+        "Larangan gaya" to (draft.forbiddenStyles to { v: String -> draft = draft.copy(forbiddenStyles = v) }),
+        "Aturan penamaan" to (draft.namingRule to { v: String -> draft = draft.copy(namingRule = v) }),
+        "Aturan lain" to (draft.rules to { v: String -> draft = draft.copy(rules = v) }),
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DS.Space12, vertical = DS.Space6)
+            .clip(DS.ShapeCard)
+            .background(DS.BgSurface)
+            .padding(DS.Space12),
+        verticalArrangement = Arrangement.spacedBy(DS.Space8),
+    ) {
+        Text(
+            text = if (draft.isNew) "Usulan Workspace Baru" else "Usulan Perubahan Workspace",
+            style = DS.TypeHeader,
+        )
+        Text(
+            text = "Belum tersimpan. Tinjau, edit bila perlu, lalu konfirmasi.",
+            style = DS.TypeMeta,
+            color = DS.TextMuted,
+        )
+        fields.forEach { (label, pair) ->
+            val (value, onChange) = pair
+            if (editing) {
+                Column(verticalArrangement = Arrangement.spacedBy(DS.Space2)) {
+                    Text(text = label, style = DS.TypeMeta, color = DS.TextMuted)
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(DS.ShapeInner)
+                            .background(DS.BgCanvas)
+                            .padding(DS.Space8),
+                        textStyle = DS.TypeBody.copy(color = DS.TextPrimary),
+                        cursorBrush = SolidColor(DS.TextPrimary),
+                        maxLines = 3,
+                    )
+                }
+            } else if (value.isNotBlank()) {
+                Text(text = "$label: $value", style = DS.TypeBodySmall)
+            }
+        }
+        if (status.isNotBlank()) {
+            Text(text = status, style = DS.TypeMeta, color = DS.TextSecondary)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(DS.Space12),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StudioTextAction(
+                text = if (busy) "Menyimpan..." else "Konfirmasi & Simpan",
+                onClick = {
+                    if (busy) return@StudioTextAction
+                    busy = true
+                    ChatController.confirmWorkspaceProposal(project, draft) { ok, message ->
+                        busy = false
+                        status = message
+                        if (ok) editing = false
+                    }
+                },
+            )
+            StudioTextAction(
+                text = if (editing) "Simpan revisi" else "Revisi",
+                onClick = {
+                    if (busy) return@StudioTextAction
+                    if (!editing) {
+                        editing = true
+                        return@StudioTextAction
+                    }
+                    busy = true
+                    ChatController.reviseWorkspaceProposal(project, draft) { ok, message ->
+                        busy = false
+                        status = message
+                        if (ok) editing = false
+                    }
+                },
+            )
+            StudioTextAction(text = "Tutup", onClick = onDismiss)
         }
     }
 }

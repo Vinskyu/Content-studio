@@ -27,7 +27,7 @@ object ChatController {
     private fun sanitizeAgentText(raw: String): String {
         if (raw.isBlank()) return raw
         var text = raw
-        for (marker in listOf("[SUGGESTIONS]", "[ACTION_PLAN]")) {
+        for (marker in listOf("[SUGGESTIONS]", "[ACTION_PLAN]", "[WORKSPACE_PROPOSAL]")) {
             text = text.split('\n')
                 .filterNot { it.trim().startsWith(marker) }
                 .joinToString("\n")
@@ -85,6 +85,101 @@ object ChatController {
 
     fun clearDataWarning() {
         _dataWarning.value = null
+    }
+
+    // Kartu usulan workspace dari agen: belum tersimpan sampai user konfirmasi.
+    private val _workspaceProposal = MutableStateFlow<WorkspaceProposalData?>(null)
+    val workspaceProposal: StateFlow<WorkspaceProposalData?> = _workspaceProposal.asStateFlow()
+
+    fun dismissWorkspaceProposal() {
+        _workspaceProposal.value = null
+    }
+
+    private fun WorkspaceProposalData.toProposal(): WorkspaceProposal = WorkspaceProposal(
+        workspace = workspace,
+        name = name,
+        niche = niche,
+        targetAudience = targetAudience,
+        style = style,
+        aspectRatio = aspectRatio,
+        forbiddenStyles = forbiddenStyles,
+        namingRule = namingRule,
+        rules = rules,
+        isNew = isNew,
+    )
+
+    /** Buka ruang chat yang terisolasi 100% untuk satu project. */
+    fun openProjectChat(workspace: String, projectId: String) {
+        _workspaceProposal.value = null
+        if (projectId.isBlank()) return
+        _messages.value = emptyList()
+        _liveStatus.value = ""
+        _errorMessage.value = null
+        scope.launch {
+            val history = try {
+                StudioProjectsRepository.loadProjectChat(workspace, projectId)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            _messages.value = history.mapIndexed { index, entry ->
+                ChatMessageItem(
+                    id = "hist_${index}_${entry.at.hashCode()}",
+                    isUser = entry.isUser,
+                    text = entry.content,
+                )
+            }
+        }
+    }
+
+    /** Konfirmasi & Simpan: satu-satunya jalur tulis workspace.json dari UI. */
+    fun confirmWorkspaceProposal(
+        project: String,
+        edited: WorkspaceProposalData,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val target = edited.workspace.ifBlank { project }.ifBlank { "" }
+        if (target.isBlank()) {
+            onResult(false, "Workspace tujuan belum jelas.")
+            return
+        }
+        scope.launch {
+            val res = try {
+                StudioProjectsRepository.applyWorkspaceProposal(target, edited.toProposal())
+            } catch (e: Exception) {
+                org.json.JSONObject().put("status", "error").put("error", e.message ?: "Gagal menyimpan")
+            }
+            if (res.optString("status") == "ok") {
+                _workspaceProposal.value = null
+                StudioProjectsRepository.refreshWorkspaces()
+                kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(true, "Workspace tersimpan") }
+            } else {
+                val err = res.optString("error", "Gagal menyimpan workspace")
+                kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(false, err) }
+            }
+        }
+    }
+
+    /** Revisi: simpan draf usulan saja; workspace.json tetap tidak berubah. */
+    fun reviseWorkspaceProposal(
+        project: String,
+        edited: WorkspaceProposalData,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val target = edited.workspace.ifBlank { project }
+        if (target.isBlank()) {
+            onResult(false, "Workspace tujuan belum jelas.")
+            return
+        }
+        scope.launch {
+            val res = try {
+                StudioProjectsRepository.saveWorkspaceProposalRevision(target, edited.toProposal())
+            } catch (e: Exception) {
+                org.json.JSONObject().put("status", "error").put("error", e.message ?: "Gagal menyimpan revisi")
+            }
+            val ok = res.optString("status") == "ok"
+            val msg = if (ok) "Revisi tersimpan (belum diterapkan)" else res.optString("error", "Gagal menyimpan revisi")
+            kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(ok, msg) }
+        }
     }
 
     private val _chatMode = MutableStateFlow("director")
@@ -745,6 +840,9 @@ object ChatController {
                         if (text.isNotBlank()) {
                             _dataWarning.value = provider to text
                         }
+                    },
+                    onWorkspaceProposal = { proposal ->
+                        _workspaceProposal.value = proposal
                     },
                     onDelta = { delta ->
                         val now = System.currentTimeMillis()

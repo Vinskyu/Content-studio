@@ -103,6 +103,12 @@ fun ProjectsScreen(
     var showFormatSheet by remember { mutableStateOf(false) }
     var selectedWorkspaceId by remember { mutableStateOf("") }
     var showCreateProject by remember { mutableStateOf(false) }
+    var showCreateWorkspace by remember { mutableStateOf(false) }
+    var newWorkspaceName by remember { mutableStateOf("") }
+    var newWorkspaceNiche by remember { mutableStateOf("") }
+    var newWorkspaceStyle by remember { mutableStateOf("") }
+    var createWorkspaceError by remember { mutableStateOf("") }
+    var creatingWorkspace by remember { mutableStateOf(false) }
     var newProjectTitle by remember { mutableStateOf("") }
     var createProjectError by remember { mutableStateOf("") }
     var creatingProject by remember { mutableStateOf(false) }
@@ -234,6 +240,109 @@ fun ProjectsScreen(
             }
             StudioRowDivider()
 
+            // Workspace induk (setiap workspace punya banyak project sendiri)
+            Text(
+                text = "WORKSPACE",
+                style = DS.TypeLabel,
+                color = DS.TextMuted,
+                modifier = Modifier.padding(horizontal = DS.Space16, vertical = DS.Space6),
+            )
+            if (workspaces.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = DS.Space16,
+                        vertical = DS.Space4,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(DS.Space8),
+                ) {
+                    items(workspaces, key = { it.id }) { ws ->
+                        HomeControlPill(
+                            label = "${ws.name} (${ws.projects.size})",
+                            selected = ws.id == selectedWorkspaceId,
+                            onClick = { selectedWorkspaceId = ws.id },
+                        )
+                    }
+                }
+            }
+            StudioRowDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DS.TouchTarget)
+                    .clickable {
+                        newWorkspaceName = ""
+                        newWorkspaceNiche = ""
+                        newWorkspaceStyle = ""
+                        createWorkspaceError = ""
+                        showCreateWorkspace = true
+                    }
+                    .padding(horizontal = DS.Space16, vertical = DS.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(text = "Workspace baru", style = DS.TypeHeader, color = DS.TextPrimary)
+                Text(text = "Buat", style = DS.TypeMeta, color = DS.TextSecondary)
+            }
+            StudioRowDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DS.TouchTarget)
+                    .clickable {
+                        newProjectTitle = ""
+                        createProjectError = ""
+                        showCreateProject = true
+                    }
+                    .padding(horizontal = DS.Space16, vertical = DS.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Project baru di ${activeWorkspace?.name ?: "workspace ini"}",
+                    style = DS.TypeBodySmall,
+                    color = DS.TextSecondary,
+                )
+                Text(text = "Tambah", style = DS.TypeMeta, color = DS.TextSecondary)
+            }
+            StudioRowDivider()
+
+            if (workspaceProjects.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(DS.Space16),
+                ) {
+                    Text(
+                        text = if (workspaces.isEmpty()) {
+                            "Belum ada workspace. Mulai dengan membuat Workspace (identitas, niche, gaya), lalu tambahkan Project di dalamnya."
+                        } else {
+                            "Workspace ini belum punya project. Tambahkan project baru untuk topik nyata."
+                        },
+                        style = DS.TypeBodySmall,
+                        color = DS.TextMuted,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    items(workspaceProjects, key = { it.id }) { project ->
+                        HomeWorkspaceProjectRow(project) {
+                            onOpenWorkspaceProject(
+                                project.workspace.ifBlank { selectedWorkspaceId },
+                                project.id,
+                                project.title,
+                            )
+                        }
+                        StudioRowDivider()
+                    }
+                }
+            }
             // Kotak Chat Cepat (Light Mode, maxLines = 5 internal scroll)
             Column(
                 modifier = Modifier
@@ -330,85 +439,82 @@ fun ProjectsScreen(
                 }
             }
 
-            // Workspace induk (setiap workspace punya banyak project sendiri)
-            Text(
-                text = "WORKSPACE",
-                style = DS.TypeLabel,
-                color = DS.TextMuted,
-                modifier = Modifier.padding(horizontal = DS.Space16, vertical = DS.Space6),
+        }
+    }
+
+    if (showCreateWorkspace) {
+        StudioSheet(onDismiss = { showCreateWorkspace = false }) {
+            StudioSheetTitle(
+                title = "Workspace baru",
+                subtitle = "Workspace menyimpan identitas, niche, gaya bahasa, dan aturan permanen. "
+                    + "Project dibuat di dalamnya.",
             )
-            if (workspaces.isNotEmpty()) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = DS.Space16,
-                        vertical = DS.Space4,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(DS.Space8),
-                ) {
-                    items(workspaces, key = { it.id }) { ws ->
-                        HomeControlPill(
-                            label = "${ws.name} (${ws.projects.size})",
-                            selected = ws.id == selectedWorkspaceId,
-                            onClick = { selectedWorkspaceId = ws.id },
-                        )
-                    }
+            listOf(
+                Triple("Nama workspace", newWorkspaceName, { v: String -> newWorkspaceName = v }),
+                Triple("Niche", newWorkspaceNiche, { v: String -> newWorkspaceNiche = v }),
+                Triple("Gaya bahasa / tone", newWorkspaceStyle, { v: String -> newWorkspaceStyle = v }),
+            ).forEach { (label, value, onChange) ->
+                Column(verticalArrangement = Arrangement.spacedBy(DS.Space4)) {
+                    Text(text = label, style = DS.TypeMeta, color = DS.TextMuted)
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(DS.ShapeInner)
+                            .background(DS.BgCanvas)
+                            .padding(DS.Space12),
+                        textStyle = DS.TypeBody.copy(color = DS.TextPrimary),
+                        cursorBrush = SolidColor(DS.Accent),
+                        singleLine = true,
+                        decorationBox = { inner -> Box { inner() } },
+                    )
                 }
             }
-            StudioRowDivider()
-
-            Row(
+            if (createWorkspaceError.isNotBlank()) {
+                Text(text = createWorkspaceError, style = DS.TypeMeta, color = DS.AccentDanger)
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = DS.TouchTarget)
-                    .clickable {
-                        newProjectTitle = ""
-                        createProjectError = ""
-                        showCreateProject = true
-                    }
-                    .padding(horizontal = DS.Space16, vertical = DS.Space8),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(text = "Project baru", style = DS.TypeHeader, color = DS.TextPrimary)
-                Text(text = "Tambah", style = DS.TypeMeta, color = DS.TextSecondary)
-            }
-            StudioRowDivider()
-
-            if (workspaceProjects.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(DS.Space16),
-                ) {
-                    Text(
-                        text = if (workspaces.isEmpty()) {
-                            "Belum ada workspace. Buat project baru untuk memulai."
-                        } else {
-                            "Workspace ini belum punya project. Tambahkan project baru."
-                        },
-                        style = DS.TypeBodySmall,
-                        color = DS.TextMuted,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    items(workspaceProjects, key = { it.id }) { project ->
-                        HomeWorkspaceProjectRow(project) {
-                            onOpenWorkspaceProject(
-                                project.workspace.ifBlank { selectedWorkspaceId },
-                                project.id,
-                                project.title,
-                            )
+                    .clip(DS.ShapeButton)
+                    .background(if (creatingWorkspace) DS.BgElevated else DS.Accent)
+                    .clickable(enabled = !creatingWorkspace) {
+                        val name = newWorkspaceName.trim()
+                        if (name.isEmpty()) {
+                            createWorkspaceError = "Nama workspace belum diisi."
+                            return@clickable
                         }
-                        StudioRowDivider()
-                    }
-                }
+                        creatingWorkspace = true
+                        createWorkspaceError = ""
+                        kotlinx.coroutines.MainScope().launch {
+                            val res = withContext(Dispatchers.IO) {
+                                StudioProjectsRepository.createWorkspace(
+                                    name,
+                                    newWorkspaceNiche.trim(),
+                                    newWorkspaceStyle.trim(),
+                                    selectedFormat,
+                                )
+                            }
+                            creatingWorkspace = false
+                            if (res.optString("status") == "ok") {
+                                val createdId = res.optJSONObject("workspace")?.optString("id") ?: ""
+                                StudioProjectsRepository.refreshWorkspaces()
+                                if (createdId.isNotBlank()) selectedWorkspaceId = createdId
+                                showCreateWorkspace = false
+                            } else {
+                                createWorkspaceError = res.optString("error", "Workspace gagal dibuat")
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (creatingWorkspace) "Membuat..." else "Buat workspace",
+                    style = DS.TypeBody,
+                    color = if (creatingWorkspace) DS.TextMuted else DS.TextOnLight,
+                )
             }
         }
     }
@@ -513,8 +619,12 @@ fun ProjectsScreen(
                         creatingProject = true
                         createProjectError = ""
                         kotlinx.coroutines.MainScope().launch {
-                            val wsName = selectedWorkspaceId.ifBlank {
-                                title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                            val wsName = selectedWorkspaceId
+                            if (wsName.isBlank()) {
+                                creatingProject = false
+                                createProjectError =
+                                    "Buat workspace terlebih dahulu, lalu tambahkan project di dalamnya."
+                                return@launch
                             }
                             val res = withContext(Dispatchers.IO) {
                                 StudioProjectsRepository.createWorkspaceProject(wsName, title, selectedFormat)

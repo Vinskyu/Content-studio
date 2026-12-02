@@ -205,6 +205,27 @@ data class StudioWorkspace(
     val finalCount: Int get() = projects.sumOf { it.finalCount }
 }
 
+/** Satu giliran chat nyata dari chat.json project (terisolasi per project). */
+data class ProjectChatEntry(
+    val isUser: Boolean,
+    val content: String,
+    val at: String = "",
+)
+
+/** Usulan identitas workspace dari agen; belum tersimpan sampai dikonfirmasi. */
+data class WorkspaceProposal(
+    val workspace: String = "",
+    val name: String = "",
+    val niche: String = "",
+    val targetAudience: String = "",
+    val style: String = "",
+    val aspectRatio: String = "9:16",
+    val forbiddenStyles: String = "",
+    val namingRule: String = "",
+    val rules: String = "",
+    val isNew: Boolean = true,
+)
+
 data class GalleryFile(
     val workspace: String,
     val project: String,
@@ -390,6 +411,83 @@ object StudioProjectsRepository {
             )
         }
         return out
+    }
+
+    /** Workspace baru dibuat user dari Beranda (bukan project). */
+    fun createWorkspace(
+        name: String,
+        niche: String = "",
+        style: String = "",
+        aspectRatio: String = "9:16",
+    ): JSONObject {
+        val res = StudioApiClient.postBlocking(
+            "/api/workspaces",
+            JSONObject()
+                .put("name", name)
+                .put("niche", niche)
+                .put("style", style)
+                .put("aspect_ratio", aspectRatio),
+        )
+        if (res.isOk) refreshWorkspaces()
+        return res.body
+    }
+
+    /** Riwayat chat satu project saja, dibaca dari chat.json di disk. */
+    fun loadProjectChat(workspace: String, projectId: String): List<ProjectChatEntry> {
+        if (workspace.isBlank() || projectId.isBlank()) return emptyList()
+        val res = StudioApiClient.getBlocking(
+            "/api/workspaces/$workspace/projects/$projectId/chat",
+            timeoutMs = 30_000,
+        )
+        val arr = res.optJSONArray("messages") ?: return emptyList()
+        val out = mutableListOf<ProjectChatEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out.add(
+                ProjectChatEntry(
+                    isUser = obj.optString("role") != "assistant",
+                    content = obj.optString("content"),
+                    at = obj.optString("at"),
+                ),
+            )
+        }
+        return out
+    }
+
+    private fun proposalJson(proposal: WorkspaceProposal): JSONObject {
+        fun list(text: String): org.json.JSONArray {
+            val arr = org.json.JSONArray()
+            text.split(',', ';', '\n').map { it.trim() }
+                .filter { it.isNotBlank() }
+                .forEach { arr.put(it) }
+            return arr
+        }
+        return JSONObject()
+            .put("name", proposal.name)
+            .put("niche", proposal.niche)
+            .put("target_audience", proposal.targetAudience)
+            .put("style", proposal.style)
+            .put("aspect_ratio", proposal.aspectRatio)
+            .put("forbidden_styles", list(proposal.forbiddenStyles))
+            .put("naming_rule", proposal.namingRule)
+            .put("rules", list(proposal.rules))
+    }
+
+    /** Revisi: hanya draf usulan yang disimpan, workspace.json belum berubah. */
+    fun saveWorkspaceProposalRevision(workspace: String, proposal: WorkspaceProposal): JSONObject {
+        val payload = JSONObject().put("fields", proposalJson(proposal))
+        return StudioApiClient.postBlocking("/api/workspaces/$workspace/proposal", payload).body
+    }
+
+    /** Konfirmasi user: satu-satunya jalur yang benar-benar menulis workspace.json. */
+    fun applyWorkspaceProposal(workspace: String, proposal: WorkspaceProposal): JSONObject {
+        val payload = JSONObject().put("fields", proposalJson(proposal))
+        val res = StudioApiClient.postBlocking(
+            "/api/workspaces/$workspace/proposal/apply",
+            payload,
+        )
+        if (res.isOk) refreshWorkspaces()
+        return res.body
     }
 
     fun loadBranches(project: String): List<BranchSummary> {

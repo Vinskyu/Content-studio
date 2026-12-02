@@ -1603,6 +1603,164 @@ function workspaceGallery(wsName) {
   return items;
 }
 
+/** Workspace baru: dibuat hanya dari aksi nyata user (bukan agen). */
+function createNestedWorkspace(opts = {}) {
+  const name = String(opts.name || opts.title || '').trim();
+  if (!name) throw new Error('Nama workspace tidak boleh kosong');
+  const id = slugifyName(opts.id || name);
+  if (!id) throw new Error('Nama workspace tidak valid');
+  const metaPath = path.join(WORKSPACES_DIR, id, 'workspace.json');
+  if (fs.existsSync(metaPath)) throw new Error(`Workspace "${id}" sudah ada`);
+  const fields = normalizeWorkspaceFields({ ...opts, name });
+  if (fields.forbidden_styles) fields.forbidden_styles = fields.forbidden_styles.join(', ');
+  const ws = ensureWorkspaceMeta(id, fields);
+  const meta = readJsonSafe(metaPath);
+  if (fields.target_audience !== undefined) meta.target_audience = fields.target_audience;
+  if (fields.rules !== undefined) meta.rules = fields.rules;
+  if (fields.forbidden_styles !== undefined) meta.forbidden_styles = fields.forbidden_styles;
+  if (fields.naming_rule !== undefined) meta.naming_rule = fields.naming_rule;
+  meta.created_at = meta.created_at || new Date().toISOString();
+  fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+  return { id, ...meta };
+}
+
+function normalizeWorkspaceFields(raw = {}) {
+  const out = {};
+  const textKeys = ['name', 'niche', 'target_audience', 'style', 'aspect_ratio', 'naming_rule'];
+  for (const key of textKeys) {
+    if (raw[key] === undefined) continue;
+    out[key] = String(raw[key] || '').trim();
+  }
+  const listKeys = ['rules', 'forbidden_styles'];
+  for (const key of listKeys) {
+    if (raw[key] === undefined) continue;
+    if (Array.isArray(raw[key])) {
+      out[key] = raw[key].map((v) => String(v || '').trim()).filter(Boolean);
+    } else {
+      out[key] = String(raw[key] || '').split(/[,;\n]/).map((v) => v.trim()).filter(Boolean);
+    }
+  }
+  if (out.aspect_ratio && !['16:9', '9:16', '1:1', '4:5'].includes(out.aspect_ratio)) {
+    out.aspect_ratio = '9:16';
+  }
+  return out;
+}
+
+/** Usulan agen disimpan sebagai draf; workspace.json TIDAK disentuh. */
+function savePendingProposal(wsName, proposal, source = 'agent') {
+  const id = slugifyName(wsName || (proposal && proposal.workspace) || '');
+  if (!id) throw new Error('Workspace tujuan usulan tidak jelas');
+  const dir = path.join(WORKSPACES_DIR, id);
+  fs.mkdirSync(path.join(dir, 'projects'), { recursive: true });
+  const fields = normalizeWorkspaceFields(proposal || {});
+  delete fields.workspace;
+  const record = {
+    version: 1,
+    workspace: id,
+    source,
+    is_new: !fs.existsSync(path.join(dir, 'workspace.json')),
+    fields,
+    created_at: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(dir, 'proposal.json'), JSON.stringify(record, null, 2));
+  return record;
+}
+
+function readPendingProposal(wsName) {
+  const id = slugifyName(wsName);
+  if (!id) return null;
+  const file = path.join(WORKSPACES_DIR, id, 'proposal.json');
+  if (!fs.existsSync(file)) return null;
+  const record = readJsonSafe(file);
+  return record && record.fields ? record : null;
+}
+
+/** Satu-satunya jalur tulis workspace.json dari usulan agen. */
+function applyWorkspaceProposal(wsName, rawFields = {}) {
+  const id = slugifyName(wsName);
+  if (!id) throw new Error('Workspace tidak valid');
+  const pending = readPendingProposal(id) || {};
+  const merged = { ...(pending.fields || {}), ...normalizeWorkspaceFields(rawFields) };
+  if (!String(merged.name || '').trim()) throw new Error('Nama workspace wajib diisi sebelum disimpan');
+  const dir = path.join(WORKSPACES_DIR, id);
+  fs.mkdirSync(path.join(dir, 'projects'), { recursive: true });
+  const metaPath = path.join(dir, 'workspace.json');
+  const current = readJsonSafe(metaPath);
+  const next = {
+    ...current,
+    version: 1,
+    id,
+    name: String(merged.name).trim(),
+    niche: merged.niche !== undefined ? merged.niche : (current.niche || ''),
+    target_audience: merged.target_audience !== undefined ? merged.target_audience : (current.target_audience || ''),
+    style: merged.style !== undefined ? merged.style : (current.style || ''),
+    aspect_ratio: merged.aspect_ratio || current.aspect_ratio || '9:16',
+    forbidden_styles: merged.forbidden_styles !== undefined
+      ? merged.forbidden_styles.join(', ')
+      : (current.forbidden_styles || ''),
+    naming_rule: merged.naming_rule || current.naming_rule || 'tanpa label Eps otomatis; pakai judul topik nyata',
+    rules: merged.rules !== undefined ? merged.rules : (current.rules || []),
+    updated_at: new Date().toISOString(),
+  };
+  if (!next.created_at) next.created_at = new Date().toISOString();
+  fs.writeFileSync(metaPath, JSON.stringify(next, null, 2));
+  try { fs.unlinkSync(path.join(dir, 'proposal.json')); } catch (_) {}
+  return next;
+}
+
+/** Pisahkan blok [WORKSPACE_PROPOSAL] dari teks jawaban agen. */
+function parseWorkspaceProposal(text) {
+  const raw = String(text || '');
+  const marker = '[WORKSPACE_PROPOSAL]';
+  const idx = raw.indexOf(marker);
+  if (idx < 0) return { text: raw, proposal: null };
+  let start = raw.indexOf('{', idx + marker.length);
+  if (start < 0) return { text: raw, proposal: null };
+  let depth = 0;
+  let end = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === '{') depth += 1;
+    if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i + 1; break; }
+    }
+  }
+  if (end < 0) return { text: raw, proposal: null };
+  let proposal = null;
+  try { proposal = JSON.parse(raw.slice(start, end)); } catch (_) { proposal = null; }
+  if (!proposal || typeof proposal !== 'object') return { text: raw, proposal: null };
+  const cleaned = (raw.slice(0, idx) + raw.slice(end)).replace(/\n{3,}/g, '\n\n').trim();
+  return { text: cleaned, proposal };
+}
+
+function readProjectChat(wsName, projectId) {
+  const dir = projectDirOf(wsName, projectId);
+  const chat = readJsonSafe(path.join(dir, 'chat.json'));
+  const messages = Array.isArray(chat.messages) ? chat.messages : [];
+  return {
+    workspace: slugifyName(wsName),
+    project: slugifyName(projectId),
+    exists: fs.existsSync(path.join(dir, 'project.json')),
+    messages: messages.map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m.content || ''),
+      at: m.at || '',
+      provider: m.provider || '',
+      model: m.model || '',
+    })),
+  };
+}
+
 /** chat.json per project: riwayat nyata, bukan state UI sementara. */
 function appendProjectChat(wsName, projectId, role, content, meta) {
   if (!wsName) return;
@@ -3679,11 +3837,28 @@ async function handleHubChat(req, res, body, userMsg) {
     const errTail = cleanStderr(stderrAll).split('\n').slice(-4).join(' ').slice(0, 500);
 
     if (code === 0 && finalReply && !(metaSent && metaSent.action === 'open_api_keys')) {
-      session.messages.push({ role: 'assistant', content: finalReply, timestamp: Date.now(), meta: metaSent });
+      // Kartu usulan workspace: disimpan sebagai draf, BUKAN ditulis ke disk.
+      const parsed = parseWorkspaceProposal(finalReply);
+      const cleanReply = parsed.text || finalReply;
+      if (parsed.proposal) {
+        const targetWs = reqWs || String(parsed.proposal.workspace || '').trim();
+        let saved = null;
+        try {
+          if (targetWs) saved = savePendingProposal(targetWs, parsed.proposal, 'agent');
+        } catch (_) { saved = null; }
+        emit({
+          type: 'workspace_proposal',
+          workspace: targetWs || '',
+          proposal: saved ? saved.fields : normalizeWorkspaceFields(parsed.proposal),
+          is_new: saved ? Boolean(saved.is_new) : true,
+          applied: false,
+        });
+      }
+      session.messages.push({ role: 'assistant', content: cleanReply, timestamp: Date.now(), meta: metaSent });
       session.updated_at = Date.now();
       saveSession(session);
-      if (activeWorkspace) appendProjectChat(activeWorkspace, reqProject, 'assistant', finalReply, metaSent);
-      emit({ type: 'done', text: finalReply, session_id: session.id, meta: metaSent });
+      if (activeWorkspace) appendProjectChat(activeWorkspace, reqProject, 'assistant', cleanReply, metaSent);
+      emit({ type: 'done', text: cleanReply, session_id: session.id, meta: metaSent });
     } else {
       const fallback = finalReply || (metaSent && metaSent.notice) || errTail || `Agent Hub keluar dengan kode ${code}`;
       session.messages.push({ role: 'assistant', content: fallback, timestamp: Date.now() });
@@ -4925,6 +5100,57 @@ const server = http.createServer(async (req, res) => {
     }
     rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
     return sendJson(res, 200, { status: 'ok', workspaces: rows });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspaces') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    try {
+      const created = createNestedWorkspace(body);
+      return sendJson(res, 200, { status: 'ok', workspace: created });
+    } catch (e) {
+      return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal membuat workspace' });
+    }
+  }
+
+  const wsProjectChatMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/projects\/([^\/]+)\/chat$/);
+  if (req.method === 'GET' && wsProjectChatMatch) {
+    const wsName = decodeURIComponent(wsProjectChatMatch[1]);
+    const projectId = decodeURIComponent(wsProjectChatMatch[2]);
+    try {
+      return sendJson(res, 200, { status: 'ok', ...readProjectChat(wsName, projectId) });
+    } catch (e) {
+      return sendJson(res, 500, { status: 'error', error: e.message || 'Gagal membaca riwayat chat' });
+    }
+  }
+
+  const wsProposalMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/proposal(\/apply)?$/);
+  if (wsProposalMatch) {
+    const wsName = decodeURIComponent(wsProposalMatch[1]);
+    const isApply = Boolean(wsProposalMatch[2]);
+    if (req.method === 'GET' && !isApply) {
+      return sendJson(res, 200, {
+        status: 'ok',
+        workspace: slugifyName(wsName),
+        proposal: readPendingProposal(wsName),
+      });
+    }
+    if (req.method === 'POST') {
+      let body = {};
+      try { body = await readJsonBody(req); } catch (_) {}
+      try {
+        if (isApply) {
+          // Hanya di sini workspace.json benar-benar ditulis.
+          const fields = body.fields || body.proposal || body;
+          const applied = applyWorkspaceProposal(wsName, fields);
+          return sendJson(res, 200, { status: 'ok', workspace: applied });
+        }
+        const saved = savePendingProposal(wsName, body.fields || body.proposal || body, 'user_revision');
+        return sendJson(res, 200, { status: 'ok', proposal: saved });
+      } catch (e) {
+        return sendJson(res, 400, { status: 'error', error: e.message || 'Gagal memproses usulan workspace' });
+      }
+    }
   }
 
   const wsProjectsMatch = pathname.match(/^\/api\/workspaces\/([^\/]+)\/projects$/);

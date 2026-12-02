@@ -240,6 +240,20 @@ data class HubMeta(
     val actualModel: String = "",
 )
 
+/** Kartu usulan workspace dari agen; belum tersimpan sampai user konfirmasi. */
+data class WorkspaceProposalData(
+    val workspace: String = "",
+    val name: String = "",
+    val niche: String = "",
+    val targetAudience: String = "",
+    val style: String = "",
+    val aspectRatio: String = "9:16",
+    val forbiddenStyles: String = "",
+    val namingRule: String = "",
+    val rules: String = "",
+    val isNew: Boolean = true,
+)
+
 data class HubModelOption(
     val id: String,
     val label: String,
@@ -2532,6 +2546,7 @@ object LinuxRuntimeManager {
         onActionPlan: ((ActionPlanCardData) -> Unit)? = null,
         onSuggestions: ((List<String>) -> Unit)? = null,
         onDataWarning: ((provider: String, text: String) -> Unit)? = null,
+        onWorkspaceProposal: ((WorkspaceProposalData) -> Unit)? = null,
         forceManual: Boolean = false,
         project: String = "",
         onDelta: (String) -> Unit,
@@ -2631,6 +2646,31 @@ object LinuxRuntimeManager {
                                             approvePrompt = approvePrompt,
                                             status = "pending"
                                         )
+                                    )
+                                } else if (currentEvent == "workspace_proposal" || type == "workspace_proposal") {
+                                    val fields = obj.optJSONObject("proposal") ?: JSONObject()
+                                    fun joined(key: String): String {
+                                        val arr = fields.optJSONArray(key) ?: return ""
+                                        val parts = mutableListOf<String>()
+                                        for (i in 0 until arr.length()) {
+                                            val v = arr.optString(i).trim()
+                                            if (v.isNotBlank()) parts.add(v)
+                                        }
+                                        return parts.joinToString(", ")
+                                    }
+                                    onWorkspaceProposal?.invoke(
+                                        WorkspaceProposalData(
+                                            workspace = obj.optString("workspace", ""),
+                                            name = fields.optString("name", ""),
+                                            niche = fields.optString("niche", ""),
+                                            targetAudience = fields.optString("target_audience", ""),
+                                            style = fields.optString("style", ""),
+                                            aspectRatio = fields.optString("aspect_ratio", "9:16"),
+                                            forbiddenStyles = joined("forbidden_styles"),
+                                            namingRule = fields.optString("naming_rule", ""),
+                                            rules = joined("rules"),
+                                            isNew = obj.optBoolean("is_new", true),
+                                        ),
                                     )
                                 } else if (currentEvent == "data_warning" || type == "data_warning") {
                                     onDataWarning?.invoke(
