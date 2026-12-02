@@ -136,6 +136,7 @@ data class AgentDiagnostic(
     val status: String,
     val ready: Boolean,
     val models: Int,
+    val configured: Boolean = false,
 )
 
 data class AgentDiagnostics(

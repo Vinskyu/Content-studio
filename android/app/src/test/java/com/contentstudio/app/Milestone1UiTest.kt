@@ -47,7 +47,7 @@ class Milestone1UiTest {
 
         composeRule.onNodeWithTag("home_chat_input").assertIsDisplayed()
         val inputBounds = composeRule.onNodeWithTag("home_chat_input").getBoundsInRoot()
-        assertTrue("TextField height must be > 0", inputBounds.height > 0.dp)
+        assertTrue("TextField height must be > 0", (inputBounds.bottom - inputBounds.top) > 0.dp)
         assertTrue("TextField must be inside viewport", inputBounds.bottom <= 891.dp)
 
         composeRule.onNodeWithTag("home_send_button").assertIsDisplayed()

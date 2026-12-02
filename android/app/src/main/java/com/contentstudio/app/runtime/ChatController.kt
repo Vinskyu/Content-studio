@@ -601,13 +601,41 @@ object ChatController {
                         if (firstTokenAtMs == 0L) {
                             val waitSec = (now - streamStartedAt) / 1000L
                             if (waitSec >= 5L && _slowActionState.value == null) {
-                                val hasAlt = StudioProjectsRepository.agents.value.count { it.ready } > 1
+                                val hasAlt = StudioProjectsRepository.agents.value.agents.count { it.ready } > 1
                                 _slowActionState.value = SlowActionState(
                                     message = if (hasAlt) "Agak lambat (5d)..." else "Masih menunggu ${activeModel.ifBlank { activeProvider }} (5d)...",
                                     canSwitchModel = hasAlt,
                                     isStalledPartial = false,
                                     activeModel = activeModel.ifBlank { activeProvider },
                                 )
+                            }
+                            // Batas keras TTFT: 10 detik tugas ringan, 18 detik tugas berat/reasoning.
+                            val hardLimitSec = if (activeEffort == "high") 18L else 10L
+                            if (waitSec >= hardLimitSec) {
+                                val label = activeModel.ifBlank { activeProvider }
+                                val partialText = sanitizeAgentText(responseBuilder.toString())
+                                try { activeConnection?.disconnect() } catch (_: Exception) {}
+                                activeConnection = null
+                                val currentList = _messages.value.toMutableList()
+                                val idx = currentList.indexOfLast { it.id == assistantId }
+                                if (idx != -1) {
+                                    currentList[idx] = currentList[idx].copy(
+                                        text = partialText.ifBlank {
+                                            "Tidak ada jawaban dari $label setelah $hardLimitSec detik."
+                                        },
+                                        isStreaming = false,
+                                    )
+                                    _messages.value = currentList
+                                }
+                                _slowActionState.value = SlowActionState(
+                                    message = "Batas tunggu $hardLimitSec detik tercapai.",
+                                    canSwitchModel = true,
+                                    isStalledPartial = false,
+                                    activeModel = label,
+                                )
+                                _isStreaming.value = false
+                                _liveStatus.value = ""
+                                break
                             }
                         } else {
                             val stallMs = now - lastTokenAtMs
