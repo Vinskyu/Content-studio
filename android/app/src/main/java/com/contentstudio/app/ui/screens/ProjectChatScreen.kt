@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,7 +126,9 @@ fun ProjectChatScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showPublish by remember { mutableStateOf(openPublish) }
     var showLinkDialog by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
     var expandProgress by remember { mutableStateOf(false) }
+    val mediaRefs = remember { mutableStateListOf<ReferencedMedia>() }
     var kitTitle by remember { mutableStateOf("") }
     var kitDescription by remember { mutableStateOf("") }
     var kitTags by remember { mutableStateOf("") }
@@ -166,6 +169,60 @@ fun ProjectChatScreen(
             ProjectChatStore.update(workspace, project) {
                 it.copy(messages = loaded)
             }
+        }
+    }
+
+    fun loadRefs() {
+        if (project.isBlank()) return
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    StudioApi.getJson(
+                        StudioApi.url(
+                            "/api/workspace/project/media",
+                            "workspace" to workspace,
+                            "project" to project
+                        ),
+                        40000
+                    )
+                }.getOrNull()
+            }
+            val arr = res?.optJSONArray("references") ?: JSONArray()
+            val list = mutableListOf<ReferencedMedia>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val path = o.optString("path")
+                if (path.isBlank()) continue
+                list.add(
+                    ReferencedMedia(
+                        name = o.optString("name").ifBlank { path.substringAfterLast('/') },
+                        path = path,
+                        type = o.optString("type", "file")
+                    )
+                )
+            }
+            mediaRefs.clear()
+            mediaRefs.addAll(list)
+        }
+    }
+
+    fun detachRef(ref: ReferencedMedia) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    StudioApi.deleteJson(
+                        "/api/gallery/media",
+                        JSONObject()
+                            .put("paths", JSONArray().put(ref.path))
+                            .put("workspace", workspace)
+                            .put("project", project)
+                            .put("mode", "detach"),
+                        30000
+                    )
+                }
+            }
+            loadRefs()
+            loadChat()
         }
     }
 
@@ -389,6 +446,7 @@ fun ProjectChatScreen(
         if (!isDraft) {
             loadChat()
             loadPublish()
+            loadRefs()
             if (openPublish) showPublish = true
             while (true) {
                 val res = withContext(Dispatchers.IO) {
@@ -735,6 +793,37 @@ fun ProjectChatScreen(
             val shownNote = if (isDraft) draftNote else note
             val shownNoteIsError = if (isDraft) draftNoteIsError else noteIsError
             if (shownNote.isNotBlank()) StatusNote(shownNote, shownNoteIsError)
+            if (mediaRefs.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(mediaRefs.size) { index ->
+                        val ref = mediaRefs[index]
+                        Row(
+                            modifier = Modifier
+                                .background(StudioSurfaceElevated, RoundedCornerShape(StudioRadiusSmall))
+                                .border(0.5.dp, StudioBorder, RoundedCornerShape(StudioRadiusSmall))
+                                .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = ref.name,
+                                fontSize = 10.sp,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "x",
+                                fontSize = 10.sp,
+                                color = TextMuted,
+                                modifier = Modifier
+                                    .clickable { detachRef(ref) }
+                                    .padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -747,12 +836,12 @@ fun ProjectChatScreen(
                 Box(
                     modifier = Modifier
                         .size(32.dp)
-                        .clickable { showLinkDialog = true },
+                        .clickable { showAttachSheet = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = "Lampiran atau tautan",
+                        contentDescription = "Lampiran, tautan, atau bahan galeri",
                         tint = TextMuted,
                         modifier = Modifier.size(18.dp)
                     )
@@ -877,6 +966,37 @@ fun ProjectChatScreen(
         }
     }
 
+    if (showAttachSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            containerColor = StudioBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp)
+            ) {
+                Text(
+                    text = "Lampiran & Bahan",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+                ProjectMenuRow("Tambah Tautan Referensi") {
+                    showAttachSheet = false
+                    showLinkDialog = true
+                }
+                Hairline()
+                ProjectMenuRow("Ambil Bahan dari Galeri") {
+                    showAttachSheet = false
+                    onMenuAction("media_project")
+                }
+            }
+        }
+    }
+
     if (showLinkDialog) {
         var link by remember { mutableStateOf("") }
         SimpleInputDialog(
@@ -894,6 +1014,12 @@ fun ProjectChatScreen(
         )
     }
 }
+
+private data class ReferencedMedia(
+    val name: String,
+    val path: String,
+    val type: String
+)
 
 @Composable
 private fun ProjectMenuRow(text: String, enabled: Boolean = true, onClick: () -> Unit) {

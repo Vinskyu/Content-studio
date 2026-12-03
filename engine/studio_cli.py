@@ -945,7 +945,29 @@ def cmd_ws(args) -> str:
     elif action == "gallery":
         result = bridge.gallery_list(
             ws, args.kind or "all", project, args.ratio or "",
-            getattr(args, "media_type", "") or "",
+            getattr(args, "media_type", "") or "", args.album or "",
+            int(args.offset or 0), int(args.limit or 24),
+        )
+    elif action == "gallery-global":
+        result = bridge.gallery_global(
+            args.album or "", args.kind or "all", args.workspace or "",
+            args.ratio or "", getattr(args, "media_type", "") or "",
+            int(args.offset or 0), int(args.limit or 24),
+        )
+    elif action == "gallery-reuse":
+        result = bridge.gallery_reuse(args.source_path or "", args.target_workspace or "", args.target_project or "")
+        emit_ui_sync("gallery", args.target_workspace or "all")
+    elif action == "gallery-references":
+        result = bridge.gallery_references(args.source_path or "")
+    elif action == "gallery-delete":
+        result = bridge.gallery_delete(args.paths or "[]", ws, project, args.mode or "delete_permanent")
+        emit_ui_sync("gallery", ws or "all")
+    elif action == "project-media":
+        result = bridge.project_media_list(ws, project)
+    elif action == "gallery-search":
+        result = bridge.gallery_search(
+            args.query or "", args.scope or "workspace", ws, project,
+            getattr(args, "media_type", "") or "", int(args.limit or 12),
         )
     elif action == "publish-kit-save":
         result = bridge.publish_kit_save(ws, project, args.title, args.description, args.tags)
@@ -1160,6 +1182,8 @@ def main():
         "project-create", "project-list", "project-rename", "project-delete",
         "chat-load", "chat-append", "home-chat-load",
         "home-chat-append", "proposal-save", "proposal-confirm", "gallery",
+        "gallery-global", "gallery-reuse", "gallery-delete", "gallery-references",
+        "project-media", "gallery-search",
         "publish-kit-save", "publish-kit-get", "bridge", "stop", "stop-status",
         "resume", "sensitive-check", "sensitive-resolve", "creative-brief", "runtime",
     ])
@@ -1181,6 +1205,16 @@ def main():
     p_ws.add_argument("--kind", default="all")
     p_ws.add_argument("--media-type", dest="media_type", default="")
     p_ws.add_argument("--ratio", default="")
+    p_ws.add_argument("--album", default="")
+    p_ws.add_argument("--offset", default="0")
+    p_ws.add_argument("--limit", default="24")
+    p_ws.add_argument("--source-path", dest="source_path", default="")
+    p_ws.add_argument("--target-workspace", dest="target_workspace", default="")
+    p_ws.add_argument("--target-project", dest="target_project", default="")
+    p_ws.add_argument("--paths", default="[]")
+    p_ws.add_argument("--mode", default="delete_permanent")
+    p_ws.add_argument("--query", default="")
+    p_ws.add_argument("--scope", default="workspace")
     p_ws.add_argument("--title", default="")
     p_ws.add_argument("--description", default="")
     p_ws.add_argument("--tags", default="")

@@ -395,6 +395,7 @@ def default_project_json(project: str, workspace: str) -> Dict[str, Any]:
         "audio": {"vo_file": None, "bgm_file": None, "bgm_volume": 0.18},
         "output_file": None,
         "publish_kit": None,
+        "media_refs": [],
         "created_at": datetime.now().isoformat(),
         "updated_at": datetime.now().isoformat(),
     }
@@ -425,7 +426,7 @@ def save_project_json(workspace: str, project: str, payload: Dict[str, Any]) -> 
     p["aspect_ratio"] = str(payload.get("aspect_ratio") or p.get("aspect_ratio") or "9:16").strip() or "9:16"
     p["format_scale"] = str(payload.get("format_scale") or p.get("format_scale") or "short").strip() or "short"
     p["stage"] = str(payload.get("stage") or p.get("stage") or "script").strip() or "script"
-    for key in ("scenes", "audio", "output_file", "publish_kit"):
+    for key in ("scenes", "audio", "output_file", "publish_kit", "media_refs"):
         if key in payload and isinstance(payload[key], (dict, list)) and payload[key] is not None:
             p[key] = payload[key]
     p["workspace"] = _safe_name(workspace)
@@ -1168,9 +1169,13 @@ def _is_gallery_junk(filename: str, rel: str) -> bool:
 
 
 def _gallery_bucket(filename: str, rel: str) -> str:
-    # Hasil Jadi: di folder renders / output / publish
+    # Hasil Jadi hanya dari folder output; klip di assets/footage = bahan mentah.
     low = rel.lower()
-    if any(x in low for x in ("renders", "output", "publish")) or filename.lower().endswith((".mp4", ".mov", ".webm")):
+    if any(x in low for x in ("renders", "output", "publish")):
+        return "hasil_jadi"
+    if any(x in low for x in ("assets", "bahan", "footage", "stock", "media/raw")):
+        return "bahan_mentah"
+    if filename.lower().endswith((".mp4", ".mov", ".webm")):
         return "hasil_jadi"
     return "bahan_mentah"
 
@@ -1237,6 +1242,585 @@ def _mtime_iso(path: str) -> str:
 class PathObj:
     def __init__(self, rel: str):
         self.parts = [p for p in rel.replace("\\", "/").split("/") if p]
+
+
+# ============================================================================
+# Galeri 3 Tingkat + Album + Shared Media Reference (V3.7 Tahap C)
+# ============================================================================
+
+GALLERY_PAGE_DEFAULT = 24
+GALLERY_PAGE_MAX = 120
+SHARED_MEDIA_DIR = os.path.join("library", "media", "raw")
+
+
+def shared_media_dir() -> str:
+    """Indeks bahan bersama lintas Project/Workspace (0 duplikasi fisik)."""
+    return os.path.join(get_root_dir(), SHARED_MEDIA_DIR)
+
+
+def _normalize_media_path(path: str) -> str:
+    p = (path or "").strip()
+    if not p:
+        return ""
+    if not os.path.isabs(p):
+        p = os.path.join(get_root_dir(), p)
+    return os.path.normpath(p)
+
+
+def _is_allowed_media_source(full: str) -> bool:
+    """Hanya file di dalam workspaces/ atau library media bersama."""
+    full = os.path.abspath(full)
+    roots = [os.path.abspath(get_workspaces_dir()), os.path.abspath(os.path.join(get_root_dir(), "library"))]
+    return any(full.startswith(r + os.sep) for r in roots)
+
+
+def _media_origin(path: str) -> str:
+    """Asal media: nama Workspace, 'library', atau ''."""
+    full = os.path.abspath(path)
+    ws_root = os.path.abspath(get_workspaces_dir())
+    if full.startswith(ws_root + os.sep):
+        rel = os.path.relpath(full, ws_root).replace("\\", "/")
+        return rel.split("/")[0]
+    lib = os.path.abspath(os.path.join(get_root_dir(), "library"))
+    if full.startswith(lib + os.sep):
+        return "library"
+    return ""
+
+
+def _media_item(full: str, workspace: str, rel: str, bucket: str, project: str, source: str) -> Dict[str, Any]:
+    fn = os.path.basename(full)
+    try:
+        size = os.path.getsize(full)
+    except Exception:
+        size = 0
+    return {
+        "path": os.path.abspath(full),
+        "relative_path": rel.replace("\\", "/"),
+        "name": fn,
+        "bucket": bucket,
+        "type": _media_type(fn),
+        "ratio": _gallery_ratio(workspace_dir(workspace), full, rel) if workspace else None,
+        "project": project,
+        "workspace": workspace,
+        "source": source,
+        "size_bytes": size,
+        "modified": _mtime_iso(full),
+    }
+
+
+def _scan_workspace_media(workspace: str) -> List[Dict[str, Any]]:
+    ws_name = _safe_name(workspace)
+    ws_dir = workspace_dir(ws_name)
+    items: List[Dict[str, Any]] = []
+    if not os.path.isdir(ws_dir):
+        return items
+    for root, dirs, files in os.walk(ws_dir):
+        dirs[:] = [
+            d for d in dirs
+            if not d.startswith(".")
+            and d.lower() not in {"cache", "tmp", "segments", "_attachments"}
+            and not d.lower().startswith(("cache", "tmp", "segment"))
+        ]
+        for fn in files:
+            if fn.startswith("."):
+                continue
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, ws_dir)
+            if _is_gallery_junk(fn, rel):
+                continue
+            if _media_type(fn) == "file":
+                continue
+            items.append(_media_item(
+                full, ws_name, rel, _gallery_bucket(fn, rel), _gallery_project(rel), "workspace"
+            ))
+    return items
+
+
+def _scan_shared_library() -> List[Dict[str, Any]]:
+    base = shared_media_dir()
+    items: List[Dict[str, Any]] = []
+    if not os.path.isdir(base):
+        return items
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for fn in files:
+            if fn.startswith("."):
+                continue
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, base)
+            if _is_gallery_junk(fn, rel) or _media_type(fn) == "file":
+                continue
+            items.append(_media_item(full, "", rel, "bahan_mentah", "", "library"))
+    return items
+
+
+def _paginate(items: List[Dict[str, Any]], offset: Any, limit: Any) -> Tuple[List[Dict[str, Any]], int, int, int, bool]:
+    try:
+        off = max(0, int(offset))
+    except Exception:
+        off = 0
+    try:
+        lim = int(limit)
+    except Exception:
+        lim = GALLERY_PAGE_DEFAULT
+    lim = max(1, min(lim, GALLERY_PAGE_MAX))
+    total = len(items)
+    page = items[off:off + lim]
+    return page, total, off, lim, off + len(page) < total
+
+
+def _build_workspace_albums(items: List[Dict[str, Any]], workspace: str) -> List[Dict[str, Any]]:
+    hasil = sum(1 for i in items if i["bucket"] == "hasil_jadi")
+    bahan = sum(1 for i in items if i["bucket"] == "bahan_mentah")
+    albums: List[Dict[str, Any]] = [
+        {"id": "semua_hasil_jadi", "title": "Hasil Jadi", "kind": "hasil_jadi", "count": hasil},
+        {"id": "semua_bahan_mentah", "title": "Bahan Mentah", "kind": "bahan_mentah", "count": bahan},
+    ]
+    counts: Dict[str, int] = {}
+    for i in items:
+        p = i.get("project") or ""
+        if p:
+            counts[p] = counts.get(p, 0) + 1
+    names = set(counts.keys())
+    proj_root = os.path.join(workspace_dir(workspace), "projects")
+    if os.path.isdir(proj_root):
+        for name in os.listdir(proj_root):
+            if os.path.isdir(os.path.join(proj_root, name)):
+                names.add(name)
+    for name in sorted(names):
+        albums.append({
+            "id": f"project:{name}",
+            "title": name,
+            "kind": "project",
+            "count": counts.get(name, 0),
+        })
+    return albums
+
+
+def _build_global_albums(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    hasil = sum(1 for i in items if i["bucket"] == "hasil_jadi")
+    bahan = sum(1 for i in items if i["bucket"] == "bahan_mentah")
+    albums: List[Dict[str, Any]] = [
+        {"id": "semua_hasil_jadi", "title": "Semua Hasil Jadi", "kind": "hasil_jadi", "count": hasil},
+        {"id": "semua_bahan_mentah", "title": "Semua Bahan Mentah", "kind": "bahan_mentah", "count": bahan},
+    ]
+    counts: Dict[str, int] = {}
+    for i in items:
+        ws = i.get("workspace") or ""
+        if ws:
+            counts[ws] = counts.get(ws, 0) + 1
+    for ws in sorted(counts.keys()):
+        albums.append({
+            "id": f"workspace:{ws}",
+            "title": ws,
+            "kind": "workspace",
+            "count": counts[ws],
+        })
+    lib = sum(1 for i in items if i.get("source") == "library")
+    if lib:
+        albums.append({"id": "library", "title": "Bahan Bersama", "kind": "library", "count": lib})
+    return albums
+
+
+def list_workspace_gallery(
+    workspace: str,
+    album: str = "",
+    kind: str = "all",
+    project: str = "",
+    ratio: str = "",
+    media_type: str = "",
+    offset: Any = 0,
+    limit: Any = GALLERY_PAGE_DEFAULT,
+) -> Dict[str, Any]:
+    """TINGKAT 2: galeri terisolasi 1 Workspace + Album + paginasi."""
+    ws_name = _safe_name(workspace)
+    all_items = _scan_workspace_media(ws_name)
+    all_items.sort(key=lambda x: x["modified"], reverse=True)
+    albums = _build_workspace_albums(all_items, ws_name)
+
+    bucket = ""
+    if album in ("semua_hasil_jadi", "hasil_jadi"):
+        bucket = "hasil_jadi"
+    elif album in ("semua_bahan_mentah", "bahan_mentah"):
+        bucket = "bahan_mentah"
+    elif kind in ("hasil_jadi", "bahan_mentah"):
+        bucket = kind
+
+    filtered = [i for i in all_items if not bucket or i["bucket"] == bucket]
+    if album.startswith("project:"):
+        pname = album.split(":", 1)[1]
+        filtered = [i for i in filtered if i["project"] == pname]
+    if project:
+        filtered = [i for i in filtered if i["project"] == project]
+    if media_type:
+        filtered = [i for i in filtered if i["type"] == media_type.lower()]
+    if ratio:
+        filtered = [i for i in filtered if (i.get("ratio") or "").lower() == ratio.lower()]
+
+    page, total, off, lim, has_more = _paginate(filtered, offset, limit)
+    return {
+        "status": "ok",
+        "level": 2,
+        "workspace": ws_name,
+        "album": album,
+        "kind": bucket or "all",
+        "albums": albums,
+        "items": page,
+        "total": total,
+        "offset": off,
+        "limit": lim,
+        "has_more": has_more,
+    }
+
+
+def list_global_gallery(
+    album: str = "",
+    kind: str = "all",
+    workspace: str = "",
+    ratio: str = "",
+    media_type: str = "",
+    offset: Any = 0,
+    limit: Any = GALLERY_PAGE_DEFAULT,
+) -> Dict[str, Any]:
+    """TINGKAT 1: galeri umum lintas Workspace + library/media/raw."""
+    items: List[Dict[str, Any]] = []
+    seen = set()
+    root = get_workspaces_dir()
+    if os.path.isdir(root):
+        for name in sorted(os.listdir(root)):
+            if name.startswith("."):
+                continue
+            if not os.path.isdir(os.path.join(root, name)):
+                continue
+            for item in _scan_workspace_media(name):
+                if item["path"] in seen:
+                    continue
+                seen.add(item["path"])
+                items.append(item)
+    for item in _scan_shared_library():
+        if item["path"] in seen:
+            continue
+        seen.add(item["path"])
+        items.append(item)
+
+    items.sort(key=lambda x: x["modified"], reverse=True)
+    albums = _build_global_albums(items)
+
+    bucket = ""
+    if album in ("semua_hasil_jadi", "hasil_jadi"):
+        bucket = "hasil_jadi"
+    elif album in ("semua_bahan_mentah", "bahan_mentah"):
+        bucket = "bahan_mentah"
+    elif kind in ("hasil_jadi", "bahan_mentah"):
+        bucket = kind
+
+    filtered = [i for i in items if not bucket or i["bucket"] == bucket]
+    ws_filter = workspace
+    if album.startswith("workspace:"):
+        ws_filter = album.split(":", 1)[1]
+        filtered = [i for i in filtered if i.get("workspace") == ws_filter]
+    elif album == "library":
+        filtered = [i for i in filtered if i.get("source") == "library"]
+    if ws_filter:
+        filtered = [i for i in filtered if i.get("workspace") == _safe_name(ws_filter)]
+    if media_type:
+        filtered = [i for i in filtered if i["type"] == media_type.lower()]
+    if ratio:
+        filtered = [i for i in filtered if (i.get("ratio") or "").lower() == ratio.lower()]
+
+    page, total, off, lim, has_more = _paginate(filtered, offset, limit)
+    return {
+        "status": "ok",
+        "level": 1,
+        "album": album,
+        "kind": bucket or "all",
+        "workspace": _safe_name(ws_filter) if ws_filter else "",
+        "albums": albums,
+        "items": page,
+        "total": total,
+        "offset": off,
+        "limit": lim,
+        "has_more": has_more,
+    }
+
+
+def project_media(workspace: str, project: str) -> Dict[str, Any]:
+    """TINGKAT 3: media milik Project + referensi bahan yang dipakai Project."""
+    ws_name = _safe_name(workspace)
+    pj_name = _safe_name(project)
+    pdir = project_dir(ws_name, pj_name)
+    own: List[Dict[str, Any]] = []
+    if os.path.isdir(pdir):
+        for root, dirs, files in os.walk(pdir):
+            dirs[:] = [
+                d for d in dirs
+                if not d.startswith(".")
+                and d.lower() not in {"cache", "tmp", "segments", "_attachments"}
+            ]
+            for fn in files:
+                if fn.startswith("."):
+                    continue
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, pdir)
+                if _is_gallery_junk(fn, rel) or _media_type(fn) == "file":
+                    continue
+                own.append(_media_item(
+                    full, ws_name, os.path.relpath(full, workspace_dir(ws_name)),
+                    _gallery_bucket(fn, rel), pj_name, "project"
+                ))
+
+    refs_out: List[Dict[str, Any]] = []
+    data = load_project_json(ws_name, pj_name)
+    for ref in data.get("media_refs") or []:
+        path = _normalize_media_path(str(ref.get("path") or ""))
+        if not path:
+            continue
+        item = {
+            "path": path,
+            "relative_path": "",
+            "name": os.path.basename(path),
+            "bucket": "bahan_mentah",
+            "type": _media_type(path),
+            "ratio": "",
+            "project": pj_name,
+            "workspace": ws_name,
+            "source": "reference",
+            "size_bytes": os.path.getsize(path) if os.path.isfile(path) else 0,
+            "modified": _mtime_iso(path) if os.path.isfile(path) else "",
+            "referenced": True,
+            "exists": os.path.isfile(path),
+            "origin_workspace": _media_origin(path),
+        }
+        refs_out.append(item)
+
+    items = own + refs_out
+    albums = [
+        {"id": "semua_hasil_jadi", "title": "Hasil Jadi", "kind": "hasil_jadi",
+         "count": sum(1 for i in items if i["bucket"] == "hasil_jadi")},
+        {"id": "semua_bahan_mentah", "title": "Bahan Mentah", "kind": "bahan_mentah",
+         "count": sum(1 for i in items if i["bucket"] == "bahan_mentah")},
+    ]
+    return {
+        "status": "ok",
+        "level": 3,
+        "workspace": ws_name,
+        "project": pj_name,
+        "albums": albums,
+        "items": items,
+        "total": len(items),
+        "references": refs_out,
+    }
+
+
+def _references_for_path(path: str) -> List[Dict[str, Any]]:
+    target = _normalize_media_path(path)
+    refs: List[Dict[str, Any]] = []
+    if not target:
+        return refs
+    root = get_workspaces_dir()
+    if not os.path.isdir(root):
+        return refs
+    for ws in sorted(os.listdir(root)):
+        proj_root = os.path.join(root, ws, "projects")
+        if not os.path.isdir(proj_root):
+            continue
+        for proj in sorted(os.listdir(proj_root)):
+            pj = os.path.join(proj_root, proj, PROJECT_FILENAME)
+            if not os.path.isfile(pj):
+                continue
+            try:
+                with open(pj, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                continue
+            for ref in data.get("media_refs") or []:
+                if _normalize_media_path(str(ref.get("path") or "")) == target:
+                    refs.append({"workspace": ws, "project": proj, "name": os.path.basename(target)})
+                    break
+    return refs
+
+
+def reuse_media(source_path: str, target_workspace: str, target_project: str) -> Dict[str, Any]:
+    """Pakai bahan bersama di Project lain TANPA menyalin file fisik."""
+    src = _normalize_media_path(source_path)
+    ws = _safe_name(target_workspace)
+    pj = _safe_name(target_project)
+    if not src or not os.path.isfile(src):
+        return {"status": "error", "message": "Sumber media tidak ditemukan."}
+    if not _is_allowed_media_source(src):
+        return {"status": "error", "message": "Sumber media di luar folder ContentStudio."}
+    if _is_gallery_junk(os.path.basename(src), os.path.basename(src)):
+        return {"status": "error", "message": "File sampah internal tidak boleh dipakai."}
+    if _media_type(src) == "file":
+        return {"status": "error", "message": "Bukan file media (video/gambar/audio)."}
+    if not os.path.isdir(project_dir(ws, pj)):
+        return {"status": "error", "message": f"Project '{pj}' tidak ditemukan di Workspace '{ws}'."}
+
+    data = load_project_json(ws, pj)
+    refs = list(data.get("media_refs") or [])
+    for ref in refs:
+        if _normalize_media_path(str(ref.get("path") or "")) == src:
+            return {
+                "status": "ok", "copied": False, "duplicate": True,
+                "workspace": ws, "project": pj, "source_path": src,
+                "message": "Bahan ini sudah dipakai di Project tersebut.",
+            }
+    refs.append({
+        "path": src,
+        "name": os.path.basename(src),
+        "type": _media_type(src),
+        "origin_workspace": _media_origin(src),
+        "added_at": datetime.now().isoformat(),
+    })
+    saved = save_project_json(ws, pj, {"media_refs": refs})
+    if saved.get("status") != "ok":
+        return saved
+    return {
+        "status": "ok",
+        "copied": False,
+        "duplicate": False,
+        "workspace": ws,
+        "project": pj,
+        "source_path": src,
+        "reference_count": len(refs),
+        "message": f"Bahan '{os.path.basename(src)}' ditempelkan ke Project '{pj}' tanpa menyalin file.",
+    }
+
+
+def media_reference_report(source_path: str) -> Dict[str, Any]:
+    refs = _references_for_path(source_path)
+    return {
+        "status": "ok",
+        "path": _normalize_media_path(source_path),
+        "referenced_by": refs,
+        "count": len(refs),
+    }
+
+
+def _remove_media_ref(workspace: str, project: str, path: str) -> bool:
+    ws = _safe_name(workspace)
+    pj = _safe_name(project)
+    if not ws or not pj:
+        return False
+    data = load_project_json(ws, pj)
+    refs = list(data.get("media_refs") or [])
+    target = _normalize_media_path(path)
+    kept = [r for r in refs if _normalize_media_path(str(r.get("path") or "")) != target]
+    if len(kept) == len(refs):
+        return False
+    save_project_json(ws, pj, {"media_refs": kept})
+    return True
+
+
+def delete_gallery_media(
+    paths: List[str],
+    workspace: str = "",
+    project: str = "",
+    mode: str = "delete_permanent",
+) -> Dict[str, Any]:
+    """Proteksi hapus: detach referensi atau hapus permanen bila tak dipakai."""
+    mode = (mode or "delete_permanent").strip().lower()
+    if mode not in ("detach", "delete_permanent"):
+        return {"status": "error", "message": "Mode hapus tidak dikenal."}
+    results: List[Dict[str, Any]] = []
+    blocked: List[Dict[str, Any]] = []
+    deleted: List[str] = []
+    for raw in paths or []:
+        path = _normalize_media_path(raw)
+        if not path or not _is_allowed_media_source(path):
+            results.append({"path": path, "action": "skipped", "message": "Path tidak valid."})
+            continue
+        refs = _references_for_path(path)
+        others = [
+            r for r in refs
+            if not (
+                workspace and project
+                and r.get("workspace") == _safe_name(workspace)
+                and r.get("project") == _safe_name(project)
+            )
+        ]
+        if mode == "detach":
+            removed = _remove_media_ref(workspace, project, path)
+            results.append({
+                "path": path, "action": "detach", "removed": removed,
+                "deleted": False, "referenced_by": refs,
+            })
+            continue
+        if others:
+            entry = {
+                "path": path, "action": "blocked", "deleted": False,
+                "referenced_by": others, "referenced_count": len(others),
+            }
+            results.append(entry)
+            blocked.append(entry)
+            continue
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+            for ref in refs:
+                _remove_media_ref(ref.get("workspace", ""), ref.get("project", ""), path)
+            deleted.append(path)
+            results.append({"path": path, "action": "delete_permanent", "deleted": True})
+        except Exception as e:
+            results.append({"path": path, "action": "error", "message": str(e)})
+    return {
+        "status": "blocked" if blocked and not deleted else "ok",
+        "mode": mode,
+        "deleted": deleted,
+        "blocked": blocked,
+        "results": results,
+        "referenced_by": blocked[0]["referenced_by"] if blocked else [],
+    }
+
+
+def search_gallery_assets(
+    query: str = "",
+    scope: str = "workspace",
+    workspace: str = "",
+    project: str = "",
+    media_type: str = "",
+    limit: Any = 12,
+) -> Dict[str, Any]:
+    """Tool agen ON-DEMAND: cari bahan mentah tanpa menyuntik seluruh galeri."""
+    try:
+        lim = max(1, min(int(limit), 40))
+    except Exception:
+        lim = 12
+    if (scope or "workspace").lower() == "global":
+        res = list_global_gallery(kind="bahan_mentah", media_type=media_type, offset=0, limit=200)
+    else:
+        res = list_workspace_gallery(
+            workspace, kind="bahan_mentah", project=project,
+            media_type=media_type, offset=0, limit=200,
+        )
+    words = [w for w in (query or "").lower().split() if w]
+    items = res.get("items", [])
+    if words:
+        items = [
+            i for i in items
+            if all(w in (i.get("name", "") + " " + i.get("project", "")).lower() for w in words)
+        ]
+    picked = [
+        {
+            "name": i.get("name"), "path": i.get("path"), "type": i.get("type"),
+            "ratio": i.get("ratio"), "workspace": i.get("workspace", ""),
+            "project": i.get("project", ""), "bucket": i.get("bucket"),
+        }
+        for i in items[:lim]
+    ]
+    return {
+        "status": "ok",
+        "scope": "global" if (scope or "workspace").lower() == "global" else "workspace",
+        "query": query or "",
+        "items": picked,
+        "total": len(items),
+        "returned": len(picked),
+        "note": "Bahan dicari on-demand; daftar lengkap tidak pernah dimasukkan ke prompt.",
+    }
+
+
+def list_reusable_raw_media(workspace: str, query: str = "", limit: Any = 12) -> Dict[str, Any]:
+    return search_gallery_assets(query=query, scope="workspace", workspace=workspace, limit=limit)
 
 
 # ============================================================================

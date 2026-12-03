@@ -4411,13 +4411,80 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, await runAnchorCli(['--action', 'proposal-confirm', '--workspace', ws]));
   }
 
-  // Galeri per Workspace (Hasil Jadi vs Bahan Mentah, bebas sampah)
+  // TINGKAT 2 — Galeri terisolasi per Workspace + Album + paginasi (24/item)
   if (req.method === 'GET' && pathname === '/api/workspace/gallery') {
     if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
     return sendJson(res, 200, await runAnchorCli(['--action', 'gallery', '--workspace', wsParam(),
+      '--album', String(urlObj.searchParams.get('album') || ''),
       '--kind', String(urlObj.searchParams.get('kind') || 'all'),
       '--media-type', String(urlObj.searchParams.get('type') || urlObj.searchParams.get('media_type') || ''),
-      '--project', projParam(), '--ratio', String(urlObj.searchParams.get('ratio') || '')]));
+      '--project', projParam(), '--ratio', String(urlObj.searchParams.get('ratio') || ''),
+      '--offset', String(urlObj.searchParams.get('offset') || '0'),
+      '--limit', String(urlObj.searchParams.get('limit') || '24')]));
+  }
+
+  // TINGKAT 1 — Galeri Umum lintas Workspace + library media bersama + Album
+  if (req.method === 'GET' && pathname === '/api/gallery/global') {
+    return sendJson(res, 200, await runAnchorCli(['--action', 'gallery-global',
+      '--album', String(urlObj.searchParams.get('album') || ''),
+      '--kind', String(urlObj.searchParams.get('kind') || 'all'),
+      '--workspace', String(urlObj.searchParams.get('workspace') || ''),
+      '--media-type', String(urlObj.searchParams.get('type') || urlObj.searchParams.get('media_type') || ''),
+      '--ratio', String(urlObj.searchParams.get('ratio') || ''),
+      '--offset', String(urlObj.searchParams.get('offset') || '0'),
+      '--limit', String(urlObj.searchParams.get('limit') || '24')]));
+  }
+
+  // TINGKAT 3 — Media Project (milik + referensi bahan yang dipakai)
+  if (req.method === 'GET' && pathname === '/api/workspace/project/media') {
+    if (!wsParam() || !projParam()) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'project-media', '--workspace', wsParam(), '--project', projParam()]));
+  }
+
+  // Pakai bahan bersama di Project lain TANPA menyalin file fisik
+  if (req.method === 'POST' && pathname === '/api/gallery/reuse') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const source = String(body.source_path || body.path || '').trim();
+    const targetWs = String(body.target_workspace || body.workspace || '').trim();
+    const targetProject = String(body.target_project || body.project || '').trim();
+    if (!source || !targetWs || !targetProject) {
+      return sendJson(res, 400, { status: 'error', error: 'source_path, target_workspace & target_project wajib' });
+    }
+    return sendJson(res, 200, await runAnchorCli(['--action', 'gallery-reuse',
+      '--source-path', source, '--target-workspace', targetWs, '--target-project', targetProject]));
+  }
+
+  // Laporan referensi sebelum hapus fisik (dipakai dialog proteksi)
+  if (req.method === 'GET' && pathname === '/api/gallery/references') {
+    const source = String(urlObj.searchParams.get('path') || urlObj.searchParams.get('source_path') || '').trim();
+    if (!source) return sendJson(res, 400, { status: 'error', error: 'path wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'gallery-references', '--source-path', source]));
+  }
+
+  // Proteksi hapus: cek referensi dulu (detach vs delete_permanent)
+  if (req.method === 'DELETE' && pathname === '/api/gallery/media') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) {}
+    const paths = Array.isArray(body.paths) ? body.paths : (body.path ? [body.path] : []);
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const project = String(body.project || projParam() || '').trim();
+    const mode = String(body.mode || 'delete_permanent').trim();
+    if (!paths.length) return sendJson(res, 400, { status: 'error', error: 'paths wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'gallery-delete',
+      '--workspace', ws, '--project', project, '--mode', mode,
+      '--paths', JSON.stringify(paths)]));
+  }
+
+  // Tool agen ON-DEMAND: cari bahan mentah saat dibutuhkan (tanpa suntik prompt)
+  if (req.method === 'GET' && pathname === '/api/gallery/search') {
+    return sendJson(res, 200, await runAnchorCli(['--action', 'gallery-search',
+      '--query', String(urlObj.searchParams.get('q') || urlObj.searchParams.get('query') || ''),
+      '--scope', String(urlObj.searchParams.get('scope') || 'workspace'),
+      '--workspace', String(urlObj.searchParams.get('workspace') || wsParam() || ''),
+      '--project', String(urlObj.searchParams.get('project') || projParam() || ''),
+      '--media-type', String(urlObj.searchParams.get('type') || ''),
+      '--limit', String(urlObj.searchParams.get('limit') || '12')]));
   }
 
   // Output Siap Upload (Judul / Deskripsi / Tag)

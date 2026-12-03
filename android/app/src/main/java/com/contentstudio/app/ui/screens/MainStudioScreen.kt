@@ -73,6 +73,7 @@ sealed class StudioOverlay {
         val autoSend: String = "",
         val openPublish: Boolean = false
     ) : StudioOverlay()
+    data class ProjectMedia(val workspace: String, val project: String) : StudioOverlay()
     object Settings : StudioOverlay()
 }
 
@@ -99,6 +100,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         when {
             overlay is StudioOverlay.Research -> overlay = StudioOverlay.None
             overlay is StudioOverlay.Project -> overlay = StudioOverlay.None
+            overlay is StudioOverlay.ProjectMedia -> overlay = StudioOverlay.None
             overlay is StudioOverlay.Settings -> overlay = StudioOverlay.None
             activeTab != StudioTab.BERANDA -> activeTab = StudioTab.BERANDA
             else -> {
@@ -186,10 +188,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     onMenuAction = { action ->
                         when (action) {
                             "media_project" -> {
-                                wsFilter = layer.project
-                                wsSegment = WorkspaceSegment.GALERI
-                                activeTab = StudioTab.WORKSPACE
-                                overlay = StudioOverlay.None
+                                overlay = StudioOverlay.ProjectMedia(layer.workspace, layer.project)
                             }
                             "gallery_workspace" -> {
                                 wsFilter = ""
@@ -208,6 +207,17 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             }
                             "ai", "runtime" -> overlay = StudioOverlay.Settings
                         }
+                    }
+                )
+
+                is StudioOverlay.ProjectMedia -> ProjectMediaScreen(
+                    workspace = layer.workspace,
+                    project = layer.project,
+                    onBack = {
+                        overlay = StudioOverlay.Project(
+                            workspace = layer.workspace,
+                            project = layer.project
+                        )
                     }
                 )
 

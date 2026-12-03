@@ -285,6 +285,22 @@ CORE_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "search_gallery_assets",
+            "description": "Mencari bahan mentah / hasil jadi di Galeri Workspace (atau Galeri Umum bila scope='global') secara ON-DEMAND. Panggil hanya saat benar-benar butuh bahan; daftar galeri tidak pernah disuntik otomatis ke prompt.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Kata kunci nama file atau Project."},
+                    "scope": {"type": "string", "description": "'workspace' (default) atau 'global'."},
+                    "media_type": {"type": "string", "description": "'video' | 'image' | 'audio' atau kosong."},
+                    "limit": {"type": "integer", "description": "Maks hasil (default 12)."}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "load_skill",
             "description": "Memuat isi penuh SOP Skill operasional (on-demand) untuk memandu pembuatan konten spesifik.",
             "parameters": {
@@ -479,6 +495,30 @@ def execute_local_tool(name: str, args: Dict[str, Any], session: Dict[str, Any])
         lines = [f"Total {len(assets)} aset ditemukan:"]
         for a in assets[:20]:
             lines.append(f"- [{a.get('type').upper()}] {a.get('name')} -> {a.get('path')} (Tags: {', '.join(a.get('tags', []))})")
+        return "\n".join(lines)
+
+    elif name == "search_gallery_assets":
+        from engine import workspace_anchor as _wa
+        ws_active = str(session.get("active_workspace") or "")
+        pj_active = str(session.get("active_project") or "")
+        res = _wa.search_gallery_assets(
+            query=str(args.get("query") or ""),
+            scope=str(args.get("scope") or "workspace"),
+            workspace=ws_active,
+            project=pj_active,
+            media_type=str(args.get("media_type") or ""),
+            limit=args.get("limit") or 12,
+        )
+        found = res.get("items") or []
+        if not found:
+            return "[INFO] Tidak ada bahan mentah yang cocok di galeri. Cari media baru dengan hunt_media bila perlu."
+        lines = [f"Bahan ditemukan ({res.get('returned')}/{res.get('total')}) dari galeri {res.get('scope')}:"]
+        for it in found:
+            lines.append(
+                f"- [{it.get('type')}] {it.get('name')} -> {it.get('path')} "
+                f"(workspace: {it.get('workspace') or '-'}, project: {it.get('project') or '-'})"
+            )
+        lines.append("Pakai path di atas lewat media assign/resolve-assets dan tetap patuhi Domain Lock.")
         return "\n".join(lines)
 
     elif name == "load_skill":

@@ -153,3 +153,36 @@ Sebelum keluarkan `[WORKSPACE_PROPOSAL]`, rencana Project, atau panggil tool pro
 ### 11.F Pengaturan
 - Hanya 2 blok aktif: `AI & API Key` (semua model free + BYOK, mode Auto/Manual) dan `Runtime` (`/api/runtime/verify`, OAuth PTY 90 detik, Mulai/Restart/Perbaiki).
 - `Ekstensi` dan `Voiceover Cepat` tetap terhapus.
+
+## 12. Kunci Galeri 3 Tingkat + Album + Shared Media Reference (Tahap C)
+
+### 12.A Arsitektur Referensi Media Bersama (0 duplikasi, 0 symlink)
+- DILARANG menyalin file media fisik antar-Project dan DILARANG memakai OS symlink.
+- Bahan yang dipakai ulang dicatat sebagai `media_refs` di `project.json` (path kanonis absolut + nama + tipe + asal Workspace).
+- `POST /api/gallery/reuse` (`source_path`, `target_workspace`, `target_project`) hanya menambah referensi; respons memuat `copied: false` dan `duplicate` bila sudah ada.
+- Path sumber wajib berada di dalam `workspaces/` atau `library/media/raw/`; file sampah internal ditolak.
+
+### 12.B Proteksi Hapus Pintar
+- `GET /api/gallery/references?path=` mengembalikan `referenced_by` (Workspace + Project) sebelum hapus.
+- `DELETE /api/gallery/media` menerima `paths[]`, `workspace`, `project`, `mode` (`detach` | `delete_permanent`).
+- Jika masih dipakai Project lain: `status: blocked` + `referenced_by`, file TIDAK dihapus.
+- UI Android menampilkan dialog: "Bahan ini masih dipakai di N Project. Lepas dari Project ini saja, atau hapus permanen?" dengan aksi `detach` vs `delete_permanent`.
+
+### 12.C Galeri 3 Tingkat + Album + Paginasi
+- Tingkat 1 `GET /api/gallery/global`: seluruh Workspace + `library/media/raw`, album `Semua Hasil Jadi`, `Semua Bahan Mentah`, `workspace:<nama>`, `library`. Filter `album`, `kind`, `workspace`, `type`, `ratio`.
+- Tingkat 2 `GET /api/workspace/gallery`: terisolasi 1 Workspace, album `Hasil Jadi`, `Bahan Mentah`, `project:<nama>`. Filter `album`, `kind`, `project`, `type`, `ratio`.
+- Tingkat 3 `GET /api/workspace/project/media`: media milik Project + `references` bahan yang dipakai (`exists` menandai file hilang).
+- Semua endpoint mendukung `offset` + `limit` (default 24, maks 120) dan mengembalikan `albums`, `total`, `has_more`.
+- 0 sampah di semua tingkat: `_attachments`, `cache`, `tmp`, `segments`, `contact_sheet*`, `seg_*`, `temp_*`, `thumb_*`, `.json`, `.txt`, `.py`, `.log`, `.md`. Folder `assets/footage/stock` = Bahan Mentah; `renders/output/publish` = Hasil Jadi.
+- Aksi item: Pratinjau/Putar, `Pakai di Project` (Workspace + Project tujuan), `Simpan ke Galeri HP`, `Hapus` (proteksi referensi).
+- Tingkat 3 punya `+ Ambil Bahan dari Galeri` (Galeri Workspace / Galeri Umum) yang menempelkan bahan sebagai referensi dan tampil sebagai chip di kotak input Layar 4 (chip `x` = `detach`).
+
+### 12.D Tool Agen On-Demand
+- Tool `search_gallery_assets` (scope `workspace`/`global`) + alias `list_reusable_raw_media` mencari bahan mentah hanya saat dipanggil agen.
+- DILARANG menyuntik daftar galeri lengkap ke system prompt; hasil dibatasi (default 12, maks 40) dan Domain Lock tetap berlaku.
+- Endpoint pemeriksaan: `GET /api/gallery/search?scope=workspace|global&q=&limit=`.
+
+### 12.E Performa UI
+- `LazyVerticalGrid` 2 kolom + paginasi bertahap 24 item saat scroll mendekati akhir; tanpa memuat seluruh galeri sekaligus.
+- Thumbnail lewat Coil (cache memori/disk bawaan yang dibatasi); pemutar video dihentikan (`stopPlayback`) saat dialog pratinjau ditutup.
+- Palet tetap Clean Flat Light; tanpa emoji dan tanpa tombol placeholder.

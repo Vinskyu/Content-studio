@@ -719,10 +719,75 @@ def proposal_confirm(workspace: str) -> str:
 
 
 def gallery_list(workspace: str, kind: str = "all", project: str = "", ratio: str = "",
-                 media_type: str = "") -> str:
+                 media_type: str = "", album: str = "", offset: int = 0, limit: int = 24) -> str:
     """Galeri per Workspace: Hasil Jadi vs Bahan Mentah, bebas file sampah."""
     try:
-        return _json_out(_wa().list_gallery(workspace, kind, project, ratio, media_type))
+        return _json_out(_wa().list_workspace_gallery(
+            workspace, album=album, kind=kind, project=project, ratio=ratio,
+            media_type=media_type, offset=offset, limit=limit,
+        ))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def gallery_global(album: str = "", kind: str = "all", workspace: str = "", ratio: str = "",
+                   media_type: str = "", offset: int = 0, limit: int = 24) -> str:
+    """TINGKAT 1: galeri umum lintas Workspace + library media bersama."""
+    try:
+        return _json_out(_wa().list_global_gallery(
+            album=album, kind=kind, workspace=workspace, ratio=ratio,
+            media_type=media_type, offset=offset, limit=limit,
+        ))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def gallery_reuse(source_path: str, target_workspace: str, target_project: str) -> str:
+    """Pakai bahan di Project lain tanpa menyalin file fisik."""
+    try:
+        return _json_out(_wa().reuse_media(source_path, target_workspace, target_project))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def gallery_references(source_path: str) -> str:
+    """Laporan referensi sebelum hapus fisik (dipakai dialog proteksi UI)."""
+    try:
+        return _json_out(_wa().media_reference_report(source_path))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def gallery_delete(paths_json: str = "[]", workspace: str = "", project: str = "",
+                   mode: str = "delete_permanent") -> str:
+    """Proteksi hapus: detach referensi vs hapus permanen (cek referenced_by)."""
+    try:
+        paths = json.loads(paths_json or "[]")
+        if isinstance(paths, str):
+            paths = [paths]
+        return _json_out(_wa().delete_gallery_media(
+            paths if isinstance(paths, list) else [], workspace=workspace, project=project, mode=mode
+        ))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_media_list(workspace: str, project: str) -> str:
+    """TINGKAT 3: media Project + referensi bahan yang dipakai."""
+    try:
+        return _json_out(_wa().project_media(workspace, project))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def gallery_search(query: str = "", scope: str = "workspace", workspace: str = "",
+                   project: str = "", media_type: str = "", limit: int = 12) -> str:
+    """Tool agen on-demand: cari bahan mentah hanya saat dibutuhkan."""
+    try:
+        return _json_out(_wa().search_gallery_assets(
+            query=query, scope=scope, workspace=workspace, project=project,
+            media_type=media_type, limit=limit,
+        ))
     except Exception as e:
         return _json_out({"status": "error", "message": str(e)})
 
