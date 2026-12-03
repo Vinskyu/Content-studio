@@ -74,6 +74,23 @@ object StudioApi {
         }
     }
 
+    fun putJson(
+        path: String,
+        body: JSONObject = JSONObject(),
+        timeoutMs: Int = 90000
+    ): JSONObject {
+        val conn = open(path, "PUT", body.toString(), timeoutMs)
+        return try {
+            val text = readText(conn)
+            if (text.isBlank()) JSONObject().put("status", "error").put("error", "Respons kosong")
+            else JSONObject(text)
+        } catch (e: Exception) {
+            JSONObject().put("status", "error").put("error", e.message ?: "Gagal menghubungi runtime")
+        } finally {
+            try { conn.disconnect() } catch (_: Exception) {}
+        }
+    }
+
     fun postJson(
         path: String,
         body: JSONObject = JSONObject(),

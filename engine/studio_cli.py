@@ -885,6 +885,9 @@ def cmd_ws(args) -> str:
     result = "{}"
     if action == "workspace-get":
         result = bridge.workspace_rules_get(ws)
+    elif action == "workspace-rules-save":
+        result = bridge.workspace_rules_save(ws, args.rules or "")
+        emit_ui_sync("workspace", ws or "list")
     elif action == "anchor-list":
         result = bridge.anchor_list(ws)
     elif action == "anchor-add":
@@ -917,6 +920,12 @@ def cmd_ws(args) -> str:
         emit_ui_sync("workspace", ws or "list")
     elif action == "project-create":
         result = bridge.project_create(ws, project)
+        emit_ui_sync("project", project or "list")
+    elif action == "project-rename":
+        result = bridge.project_rename(ws, project, args.new_name or "")
+        emit_ui_sync("project", project or "list")
+    elif action == "project-delete":
+        result = bridge.project_delete(ws, project)
         emit_ui_sync("project", project or "list")
     elif action == "project-list":
         result = bridge.project_list(ws)
@@ -1146,14 +1155,18 @@ def main():
     # ── WORKSPACE ANCHOR, PROJECT, CHAT, PROPOSAL, GALERI, STOP (V3.7) ──
     p_ws = subparsers.add_parser("ws", help="Referensi Jangkar, Project, chat terisolasi, galeri, stop")
     p_ws.add_argument("--action", required=True, choices=[
-        "workspace-get", "anchor-list", "anchor-add", "anchor-edit", "anchor-remove",
-        "project-create", "project-list", "chat-load", "chat-append", "home-chat-load",
+        "workspace-get", "workspace-rules-save",
+        "anchor-list", "anchor-add", "anchor-edit", "anchor-remove",
+        "project-create", "project-list", "project-rename", "project-delete",
+        "chat-load", "chat-append", "home-chat-load",
         "home-chat-append", "proposal-save", "proposal-confirm", "gallery",
         "publish-kit-save", "publish-kit-get", "bridge", "stop", "stop-status",
         "resume", "sensitive-check", "sensitive-resolve", "creative-brief", "runtime",
     ])
     p_ws.add_argument("--workspace", default="")
     p_ws.add_argument("--project", default="")
+    p_ws.add_argument("--new-name", dest="new_name", default="")
+    p_ws.add_argument("--rules", default="")
     p_ws.add_argument("--anchor-id", default="")
     p_ws.add_argument("--source-url", default="")
     p_ws.add_argument("--source-title", default="")

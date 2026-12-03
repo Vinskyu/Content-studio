@@ -115,3 +115,41 @@ Sebelum keluarkan `[WORKSPACE_PROPOSAL]`, rencana Project, atau panggil tool pro
 - Unit test Python nyata untuk semua poin kritis (lihat `tests/`).
 - Jalankan `python3 -m unittest discover -s tests` dan `node --check android/app/src/main/assets/studio-bridge.js` sampai 100% lulus.
 - Commit rapi, `git push -u origin rebuild-v37`, laporkan: commit hash, jumlah tes lulus, status CI, daftar endpoint siap pakai untuk UI Tahap 2.
+
+## 11. Kunci Alur 4 Layar UI (Tahap B)
+
+### 11.A Bottom Navigation
+- Tab terkunci di dasar layar: `Beranda` (Layar 1), `Workspace` (Layar 3), `Galeri` (Galeri Umum).
+- Bottom nav SEMBUNYI di Layar 2 (Chat Riset), Layar 4 (Chat Produksi), layar Pengaturan, dan saat keyboard muncul.
+- DILARANG: emoji di label/tombol/header, dark mode, gradasi neon, tombol mati, nama Workspace diulang 3-4 kali.
+
+### 11.B Cabang Tegas Layar 1 (Beranda)
+- Header 1 baris: pil pemilih Workspace (`Tanpa Workspace` / `<Nama> v`) + 1 ikon bulat Pengaturan.
+- Kotak prompt utama: placeholder dinamis, `[+]` lampiran/tautan, pil model (`Otomatis`/Manual), tombol `[↑]`.
+- Kirim dengan target `Tanpa Workspace` -> Layar 2 (Chat Riset) membawa pesan pertama.
+- Kirim dengan target `<Workspace>` -> `POST /api/workspace/bridge` (Project baru, anti-`eps`) -> Layar 4.
+- Logika cabang murni: `StudioFlow.planHomeSend` (diuji JVM di `StageBFlowTest`).
+
+### 11.C Layar 2 (Chat Riset)
+- Header: `[X]`, pil `Riset Ide v`, ikon riwayat sesi.
+- Percakapan terisolasi `/api/home/chat`; progres agen bisa dibuka-tutup; label model asli + salin teks.
+- Kartu Usulan Workspace: tombol `Buat Workspace` (`/api/workspace/proposal` + `/confirm`) dan `Revisi`.
+- Setelah berhasil: tombol `Buka Workspace` dan `Lanjut Riset`.
+- Input menempel di atas keyboard dengan `[+]`, teks, dan `[↑]`/`[■]` (`POST /api/run/stop`).
+
+### 11.D Layar 3 (Workspace)
+- Tanpa Workspace: state kosong + `+ Buat Workspace` dan `Rancang Bareng AI` (tanpa dropdown kosong).
+- Header: pil `<Nama Workspace> v` + ikon cari; segmen flat `Project | Galeri | Aturan`.
+- Project: daftar + badge `Memproses...`, menu `Ubah Nama` (anti-`eps`), `Media Project`, `Siap Upload`, `Hapus Project` (konfirmasi).
+- Tombol `+ Proyek baru` membuka Layar 4 Mode Draf.
+- Galeri: media terisolasi Workspace aktif. Aturan: form edit Aturan + CRUD Referensi Jangkar (`narasi` / `tanpa_narasi`, pembedahan 3 dimensi).
+
+### 11.E Layar 4 (Chat Produksi) + Mode Draf
+- Header: `[X]`, pil `<Nama Project> v` (Sheet Menu Project), `[>]` Pratinjau & Siap Upload.
+- Chat terisolasi `/api/workspace/chat`, mewarisi Aturan + Referensi Jangkar Workspace induk.
+- Sheet Menu: Siap Upload, Media Project, Galeri Workspace, Galeri Umum, Aturan Workspace, Referensi Jangkar, AI & API Key, Status Runtime.
+- Mode Draf: `project` kosong, TIDAK ada tulisan ke disk. Pesan pertama membuat Project nyata (`POST /api/workspace/projects`, nama dari topik, anti-`eps`) lalu memprosesnya. `[X]` batal = 0 folder sampah (diuji di `StageBFlowTest`).
+
+### 11.F Pengaturan
+- Hanya 2 blok aktif: `AI & API Key` (semua model free + BYOK, mode Auto/Manual) dan `Runtime` (`/api/runtime/verify`, OAuth PTY 90 detik, Mulai/Restart/Perbaiki).
+- `Ekstensi` dan `Voiceover Cepat` tetap terhapus.

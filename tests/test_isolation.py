@@ -106,3 +106,39 @@ class GalleryTest(IsolatedTest):
     def test_galeri_workspace_tidak_ada_kosong(self):
         res = wa.list_gallery("tidak_ada")
         self.assertEqual(res["total"], 0)
+
+
+class ProjectMenuTest(IsolatedTest):
+    def test_rename_project_memindahkan_folder_tanpa_sampah(self):
+        self.make_workspace("kanal")
+        wa.create_project("kanal", "Kopi Pagi")
+        wa.append_chat_message("kanal", "Kopi Pagi", "user", "halo kopi")
+        res = wa.rename_project("kanal", "Kopi Pagi", "Kopi Sore")
+        self.assertEqual(res["status"], "ok")
+        self.assertFalse(os.path.isdir(wa.project_dir("kanal", "Kopi Pagi")))
+        self.assertTrue(os.path.isdir(wa.project_dir("kanal", "Kopi Sore")))
+        self.assertEqual(
+            [m["content"] for m in wa.load_chat_json("kanal", "Kopi Sore")["messages"]],
+            ["halo kopi"],
+        )
+
+    def test_rename_project_menolak_nama_eps(self):
+        self.make_workspace("kanal")
+        wa.create_project("kanal", "Kopi Pagi")
+        res = wa.rename_project("kanal", "Kopi Pagi", "EPS 12")
+        self.assertEqual(res["status"], "error")
+        self.assertTrue(os.path.isdir(wa.project_dir("kanal", "Kopi Pagi")))
+
+    def test_delete_project_hanya_di_dalam_workspace(self):
+        self.make_workspace("kanal")
+        wa.create_project("kanal", "Kopi Pagi")
+        res = wa.delete_project("kanal", "Kopi Pagi")
+        self.assertEqual(res["status"], "ok")
+        self.assertFalse(os.path.isdir(wa.project_dir("kanal", "Kopi Pagi")))
+        self.assertEqual(wa.delete_project("kanal", "Kopi Pagi")["status"], "error")
+
+    def test_simpan_aturan_workspace(self):
+        self.make_workspace("kanal")
+        saved = wa.save_workspace_json("kanal", {"rules": "gaya ringkas"}, confirmed=True)
+        self.assertEqual(saved["status"], "ok")
+        self.assertEqual(wa.load_workspace_json("kanal")["rules"], "gaya ringkas")

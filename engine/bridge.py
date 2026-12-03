@@ -582,6 +582,30 @@ def workspace_rules_get(workspace: str) -> str:
         return _json_out({"status": "error", "message": str(e)})
 
 
+def workspace_rules_save(workspace: str, rules: str) -> str:
+    """Simpan Aturan Workspace (form edit di layar Workspace)."""
+    try:
+        if not str(workspace or "").strip():
+            return _json_out({"status": "error", "message": "Parameter workspace wajib"})
+        return _json_out(_wa().save_workspace_json(workspace, {"rules": rules}, confirmed=True))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_rename(workspace: str, project: str, new_name: str) -> str:
+    try:
+        return _json_out(_wa().rename_project(workspace, project, new_name))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
+def project_delete(workspace: str, project: str) -> str:
+    try:
+        return _json_out(_wa().delete_project(workspace, project))
+    except Exception as e:
+        return _json_out({"status": "error", "message": str(e)})
+
+
 def anchor_list(workspace: str) -> str:
     try:
         anchors = _wa().anchors_for_workspace(workspace)

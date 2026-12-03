@@ -83,11 +83,16 @@ data class GalleryItem(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GaleriScreen(modifier: Modifier = Modifier) {
+fun GaleriScreen(
+    fixedWorkspace: String? = null,
+    embedded: Boolean = false,
+    initialProject: String = "",
+    modifier: Modifier = Modifier
+) {
     val scope = rememberCoroutineScope()
 
     var workspaces by remember { mutableStateOf<List<String>>(emptyList()) }
-    var workspace by remember { mutableStateOf("") }
+    var workspace by remember { mutableStateOf(fixedWorkspace.orEmpty()) }
     var kind by remember { mutableStateOf("hasil_jadi") }
     var typeFilter by remember { mutableStateOf("") }
     var projectFilter by remember { mutableStateOf("") }
@@ -101,6 +106,12 @@ fun GaleriScreen(modifier: Modifier = Modifier) {
     var confirmDelete by remember { mutableStateOf<GalleryItem?>(null) }
 
     fun loadWorkspaces() {
+        val fixed = fixedWorkspace
+        if (fixed != null) {
+            workspaces = listOf(fixed)
+            workspace = fixed
+            return
+        }
         scope.launch {
             val res = withContext(Dispatchers.IO) { StudioApi.getJson("/workspaces") }
             val arr = res.optJSONArray("workspaces")
@@ -171,8 +182,11 @@ fun GaleriScreen(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(Unit) { loadWorkspaces() }
+    LaunchedEffect(fixedWorkspace) {
+        if (!fixedWorkspace.isNullOrBlank()) workspace = fixedWorkspace
+    }
     LaunchedEffect(workspace) {
-        projectFilter = ""
+        projectFilter = initialProject
         loadProjects()
         loadItems()
     }
@@ -182,56 +196,58 @@ fun GaleriScreen(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .background(StudioBg)
-            .statusBarsPadding()
+            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Galeri",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                Text(
-                    text = if (workspace.isBlank()) "Pilih Workspace" else "Workspace: $workspace",
-                    fontSize = 11.sp,
-                    color = TextMuted
-                )
-            }
-            Box(
+        if (!embedded) {
+            Row(
                 modifier = Modifier
-                    .background(StudioSurface, RoundedCornerShape(StudioRadiusSmall))
-                    .border(0.5.dp, StudioBorder, RoundedCornerShape(StudioRadiusSmall))
-                    .clickable { showWorkspacePicker = true }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = null,
-                        tint = TextPrimary,
-                        modifier = Modifier.size(15.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Galeri",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
                     )
                     Text(
-                        text = workspace.ifBlank { "Pilih" },
-                        fontSize = 12.sp,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = if (workspace.isBlank()) "Pilih Workspace" else "Workspace: $workspace",
+                        fontSize = 11.sp,
+                        color = TextMuted
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .background(StudioSurface, RoundedCornerShape(StudioRadiusSmall))
+                        .border(0.5.dp, StudioBorder, RoundedCornerShape(StudioRadiusSmall))
+                        .clickable { showWorkspacePicker = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = workspace.ifBlank { "Pilih" },
+                            fontSize = 12.sp,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
+            Hairline()
         }
-        Hairline()
 
         Row(
             modifier = Modifier

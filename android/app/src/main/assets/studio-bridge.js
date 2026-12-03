@@ -4277,6 +4277,16 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, await runAnchorCli(['--action', 'workspace-get', '--workspace', wsParam()]));
   }
 
+  // Simpan Aturan Workspace dari form edit (satu-satunya jalur tulis aturan)
+  if (req.method === 'POST' && pathname === '/api/workspace/rules') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    if (!ws) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'workspace-rules-save', '--workspace', ws,
+      '--rules', String(body.rules || '')]));
+  }
+
   // CRUD Referensi Jangkar (opsional, terisolasi per Workspace)
   if (req.method === 'GET' && pathname === '/api/workspace/anchor') {
     if (!wsParam()) return sendJson(res, 400, { status: 'error', error: 'Parameter workspace wajib' });
@@ -4332,6 +4342,28 @@ const server = http.createServer(async (req, res) => {
     const project = String(body.project || body.name || '').trim();
     if (!ws || !project) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
     return sendJson(res, 200, await runAnchorCli(['--action', 'project-create', '--workspace', ws, '--project', project]));
+  }
+
+  // Ubah nama / hapus Project (menu "..." di daftar Project Workspace)
+  if (req.method === 'POST' && pathname === '/api/workspace/project/rename') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const project = String(body.project || '').trim();
+    const newName = String(body.new_name || body.name || '').trim();
+    if (!ws || !project || !newName) return sendJson(res, 400, { status: 'error', error: 'workspace, project & new_name wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'project-rename', '--workspace', ws,
+      '--project', project, '--new-name', newName]));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspace/project/delete') {
+    let body = {};
+    try { body = await readJsonBody(req); } catch (_) { return sendJson(res, 400, { status: 'error', error: 'JSON tidak valid' }); }
+    const ws = String(body.workspace || wsParam() || '').trim();
+    const project = String(body.project || '').trim();
+    if (!ws || !project) return sendJson(res, 400, { status: 'error', error: 'workspace & project wajib' });
+    return sendJson(res, 200, await runAnchorCli(['--action', 'project-delete', '--workspace', ws,
+      '--project', project]));
   }
 
   if (req.method === 'GET' && pathname === '/api/workspace/chat') {

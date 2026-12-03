@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import json
+import shutil
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -476,6 +477,60 @@ def create_project(workspace: str, project: str) -> Dict[str, Any]:
     except Exception as e:
         return {"status": "error", "message": f"Project dibuat tapi gagal inisialisasi chat: {e}"}
     return {"status": "ok", "project": project, "workspace": workspace, "message": f"Project '{project}' dibuat. chat.json terisolasi siap."}
+
+
+def rename_project(workspace: str, project: str, new_name: str) -> Dict[str, Any]:
+    """Ubah nama Project: folder lama dipindah, 0 folder sampah tersisa."""
+    old = _safe_name(project)
+    check = validate_project_name(new_name, workspace)
+    if not check.get("ok"):
+        return {"status": "error", "message": check.get("message") or "Nama Project tidak valid."}
+    new = _safe_name(new_name)
+    if new == old:
+        return {"status": "ok", "project": old, "previous": old, "workspace": _safe_name(workspace), "message": "Nama Project tidak berubah."}
+    src = project_dir(workspace, old)
+    dst = project_dir(workspace, new)
+    if not os.path.isdir(src):
+        return {"status": "error", "message": f"Project '{old}' tidak ditemukan."}
+    if os.path.isdir(dst):
+        return {"status": "error", "message": f"Project '{new}' sudah ada di Workspace ini."}
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.replace(src, dst)
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+    try:
+        pj = load_project_json(workspace, new)
+        pj["name"] = new
+        save_project_json(workspace, new, pj)
+        chat = load_chat_json(workspace, new)
+        chat["project"] = new
+        save_chat_json(workspace, new, chat.get("messages", []))
+    except Exception:
+        pass
+    return {
+        "status": "ok", "project": new, "previous": old, "workspace": _safe_name(workspace),
+        "message": f"Project '{old}' diubah menjadi '{new}'.",
+    }
+
+
+def delete_project(workspace: str, project: str) -> Dict[str, Any]:
+    """Hapus 1 Project beserta chat/publish kit-nya (hanya di dalam Workspace)."""
+    name = _safe_name(project)
+    base = os.path.join(workspace_dir(workspace), "projects")
+    target = project_dir(workspace, name)
+    if not os.path.abspath(target).startswith(os.path.abspath(base) + os.sep):
+        return {"status": "error", "message": "Target hapus tidak valid."}
+    if not os.path.isdir(target):
+        return {"status": "error", "message": f"Project '{name}' tidak ditemukan."}
+    try:
+        shutil.rmtree(target)
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+    return {
+        "status": "ok", "workspace": _safe_name(workspace), "deleted": name,
+        "message": f"Project '{name}' dan seluruh isinya dihapus.",
+    }
 
 
 def validate_project_name(project: str, workspace: str = "") -> Dict[str, Any]:

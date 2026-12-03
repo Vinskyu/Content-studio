@@ -2,11 +2,6 @@ package com.contentstudio.app.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,14 +16,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.contentstudio.app.runtime.LinuxRuntimeManager
+import com.contentstudio.app.runtime.WorkspaceStore
 import com.contentstudio.app.ui.theme.StudioBg
 import com.contentstudio.app.ui.theme.StudioBorder
 import com.contentstudio.app.ui.theme.StudioRadiusSmall
@@ -54,15 +51,29 @@ import com.contentstudio.app.ui.theme.StudioSurfaceElevated
 import com.contentstudio.app.ui.theme.TextMuted
 import com.contentstudio.app.ui.theme.TextPrimary
 
-/** Tiga tab utama. Tidak ada tab Ekstensi / Voiceover. */
+/** Tiga tab utama Bottom Nav. Tidak ada tab Ekstensi / Voiceover. */
 enum class StudioTab(
     val id: String,
     val title: String,
     val icon: ImageVector
 ) {
-    BERANDA("beranda", "Beranda", Icons.Outlined.ChatBubbleOutline),
-    GALERI("galeri", "Galeri", Icons.Outlined.CollectionsBookmark),
-    PENGATURAN("pengaturan", "Pengaturan", Icons.Outlined.Settings)
+    BERANDA("beranda", "Beranda", Icons.Outlined.Home),
+    WORKSPACE("workspace", "Workspace", Icons.Outlined.GridView),
+    GALERI("galeri", "Galeri", Icons.Outlined.CollectionsBookmark)
+}
+
+/** Lapisan penuh di atas Bottom Nav (Layar 2 / Layar 4 / Pengaturan). */
+sealed class StudioOverlay {
+    object None : StudioOverlay()
+    data class Research(val initial: String?) : StudioOverlay()
+    data class Project(
+        val workspace: String,
+        val project: String,
+        val draft: Boolean = false,
+        val autoSend: String = "",
+        val openPublish: Boolean = false
+    ) : StudioOverlay()
+    object Settings : StudioOverlay()
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -71,22 +82,24 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
 
     var activeTab by remember { mutableStateOf(StudioTab.BERANDA) }
-    var openProject by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var overlay by remember { mutableStateOf<StudioOverlay>(StudioOverlay.None) }
+    var wsSegment by remember { mutableStateOf(WorkspaceSegment.PROJECT) }
+    var wsFilter by remember { mutableStateOf("") }
     val isServiceStopped by LinuxRuntimeManager.isServiceStopped.collectAsState()
 
-    // Bottom nav hanya sembunyi bila IME benar-benar terbuka (tinggi > 0)
-    // atau saat berada di layar chat penuh. Selain itu selalu terkunci di dasar.
+    // Bottom nav sembunyi di Layar 2, Layar 4, Pengaturan, dan saat keyboard muncul.
     val density = LocalDensity.current
     val imeHeightPx = WindowInsets.ime.getBottom(density)
     val isImeVisible = WindowInsets.isImeVisible || imeHeightPx > 0
-    val showBottomNav = openProject == null && !isImeVisible
+    val showBottomNav = overlay is StudioOverlay.None && !isImeVisible
 
     var lastBackPressMs by remember { mutableStateOf(0L) }
 
-    // Hierarki Back berjenjang: chat penuh -> tab utama -> Beranda -> 2x keluar.
     BackHandler {
         when {
-            openProject != null -> openProject = null
+            overlay is StudioOverlay.Research -> overlay = StudioOverlay.None
+            overlay is StudioOverlay.Project -> overlay = StudioOverlay.None
+            overlay is StudioOverlay.Settings -> overlay = StudioOverlay.None
             activeTab != StudioTab.BERANDA -> activeTab = StudioTab.BERANDA
             else -> {
                 val now = System.currentTimeMillis()
@@ -140,42 +153,143 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .background(StudioBg)
         ) {
-            AnimatedContent(
-                targetState = openProject,
-                transitionSpec = {
-                    fadeIn(tween(160)) togetherWith fadeOut(tween(120))
-                },
-                label = "projectLayer",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(StudioBg)
-            ) { target ->
-                if (target != null) {
-                    ProjectChatScreen(
-                        workspace = target.first,
-                        project = target.second,
-                        onBack = { openProject = null }
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = activeTab,
-                        transitionSpec = {
-                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
-                        },
-                        label = "tabLayer",
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(StudioBg)
-                    ) { tab ->
-                        when (tab) {
-                            StudioTab.BERANDA -> BerandaScreen(
-                                onOpenProject = { ws, proj -> openProject = ws to proj }
-                            )
-                            StudioTab.GALERI -> GaleriScreen()
-                            StudioTab.PENGATURAN -> PengaturanScreen()
+            when (val layer = overlay) {
+                is StudioOverlay.Research -> ResearchScreen(
+                    initialMessage = layer.initial,
+                    onBack = { overlay = StudioOverlay.None },
+                    onOpenWorkspace = { name ->
+                        WorkspaceStore.setActive(name)
+                        wsSegment = WorkspaceSegment.PROJECT
+                        wsFilter = ""
+                        activeTab = StudioTab.WORKSPACE
+                        overlay = StudioOverlay.None
+                    }
+                )
+
+                is StudioOverlay.Project -> ProjectChatScreen(
+                    workspace = layer.workspace,
+                    project = layer.project,
+                    draft = layer.draft,
+                    autoSend = layer.autoSend,
+                    openPublish = layer.openPublish,
+                    onBack = { overlay = StudioOverlay.None },
+                    onDraftCreated = { created, firstMessage ->
+                        overlay = layer.copy(
+                            project = created,
+                            draft = false,
+                            autoSend = firstMessage,
+                            openPublish = false
+                        )
+                    },
+                    onMenuAction = { action ->
+                        when (action) {
+                            "media_project" -> {
+                                wsFilter = layer.project
+                                wsSegment = WorkspaceSegment.GALERI
+                                activeTab = StudioTab.WORKSPACE
+                                overlay = StudioOverlay.None
+                            }
+                            "gallery_workspace" -> {
+                                wsFilter = ""
+                                wsSegment = WorkspaceSegment.GALERI
+                                activeTab = StudioTab.WORKSPACE
+                                overlay = StudioOverlay.None
+                            }
+                            "gallery_umum" -> {
+                                activeTab = StudioTab.GALERI
+                                overlay = StudioOverlay.None
+                            }
+                            "rules", "anchors" -> {
+                                wsSegment = WorkspaceSegment.ATURAN
+                                activeTab = StudioTab.WORKSPACE
+                                overlay = StudioOverlay.None
+                            }
+                            "ai", "runtime" -> overlay = StudioOverlay.Settings
                         }
                     }
+                )
+
+                is StudioOverlay.Settings -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(StudioBg)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable { overlay = StudioOverlay.None },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowBack,
+                                contentDescription = "Kembali",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Pengaturan",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                    }
+                    Hairline()
+                    Box(modifier = Modifier.weight(1f)) {
+                        PengaturanScreen()
+                    }
+                }
+
+                StudioOverlay.None -> when (activeTab) {
+                    StudioTab.BERANDA -> BerandaScreen(
+                        onStartResearch = { message ->
+                            overlay = StudioOverlay.Research(message)
+                        },
+                        onOpenProduction = { workspace, project ->
+                            WorkspaceStore.setActive(workspace)
+                            wsSegment = WorkspaceSegment.PROJECT
+                            wsFilter = ""
+                            overlay = StudioOverlay.Project(workspace, project)
+                        },
+                        onOpenSettings = { overlay = StudioOverlay.Settings }
+                    )
+
+                    StudioTab.WORKSPACE -> WorkspaceScreen(
+                        segment = wsSegment,
+                        onSegmentChange = { wsSegment = it },
+                        projectFilter = wsFilter,
+                        onOpenProject = { workspace, project, openPublish ->
+                            overlay = StudioOverlay.Project(
+                                workspace = workspace,
+                                project = project,
+                                openPublish = openPublish
+                            )
+                        },
+                        onNewProjectDraft = { workspace ->
+                            overlay = StudioOverlay.Project(
+                                workspace = workspace,
+                                project = "",
+                                draft = true
+                            )
+                        },
+                        onGoHome = {
+                            wsSegment = WorkspaceSegment.PROJECT
+                            wsFilter = ""
+                            activeTab = StudioTab.BERANDA
+                        }
+                    )
+
+                    StudioTab.GALERI -> GaleriScreen()
                 }
             }
         }
@@ -183,7 +297,12 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         if (showBottomNav) {
             StudioBottomBar(
                 activeTab = activeTab,
-                onSelect = { activeTab = it }
+                onSelect = { tab ->
+                    if (tab == StudioTab.WORKSPACE) {
+                        if (wsSegment == WorkspaceSegment.GALERI) wsFilter = ""
+                    }
+                    activeTab = tab
+                }
             )
         }
     }
@@ -228,9 +347,7 @@ private fun StudioBottomBar(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(StudioRadiusSmall))
-                            .background(
-                                if (isActive) StudioSurfaceElevated else StudioBg
-                            )
+                            .background(if (isActive) StudioSurfaceElevated else StudioBg)
                             .padding(horizontal = 12.dp, vertical = 2.dp),
                         contentAlignment = Alignment.Center
                     ) {
